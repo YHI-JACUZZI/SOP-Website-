@@ -1,6 +1,6 @@
 "use client";
 
-import type { Edge, Lane, Step } from "@/lib/workflows";
+import type { Edge, Lane, Step, StepVersion } from "@/lib/workflows";
 
 export type Draft = { lanes: Lane[]; edges: Edge[]; steps: Step[] };
 export type Version = { id: number; saved_at: string; who: string | null };
@@ -16,7 +16,7 @@ export const newKey = () => "s" + Date.now().toString(36) + Math.floor(Math.rand
 
 export default function ChartEditPanel({
   draft, setDraft, selKey, setSelKey, sopIds, charts, chartId, roles, departments,
-  dirty, saving, message, onSave, onCancel, versions, onRestore,
+  dirty, saving, message, onSave, onCancel, versions, onRestore, productLines = [],
 }: {
   draft: Draft;
   setDraft: (d: Draft) => void;
@@ -34,6 +34,7 @@ export default function ChartEditPanel({
   onCancel: () => void;
   versions: Version[] | null;
   onRestore: (id: number) => void;
+  productLines?: { key: string; name: string }[];
 }) {
   const step = draft.steps.find((s) => s.key === selKey) ?? null;
   const setStep = (patch: Partial<Step>) =>
@@ -67,7 +68,7 @@ export default function ChartEditPanel({
 
       {step ? (
         <StepForm step={step} setStep={setStep} draft={draft} setDraft={setDraft} setSelKey={setSelKey}
-          sopIds={sopIds} charts={charts.filter((c) => c.id !== chartId)} />
+          sopIds={sopIds} charts={charts.filter((c) => c.id !== chartId)} productLines={productLines} />
       ) : (
         <LanesForm draft={draft} setDraft={setDraft} roles={roles} departments={departments} />
       )}
@@ -105,11 +106,12 @@ export function blankStep(key: string, lane: string, col: number, row: number): 
   return {
     key, label: "New step", type: "step", lane, col, row,
     sop_id: null, drill_id: null, owner_role_id: null, owner_department_id: null, note: null,
+    description: null, lines: null, versions: {},
   };
 }
 
 function StepForm({
-  step, setStep, draft, setDraft, setSelKey, sopIds, charts,
+  step, setStep, draft, setDraft, setSelKey, sopIds, charts, productLines,
 }: {
   step: Step;
   setStep: (p: Partial<Step>) => void;
@@ -118,6 +120,7 @@ function StepForm({
   setSelKey: (k: string | null) => void;
   sopIds: string[];
   charts: { id: string; name: string }[];
+  productLines: { key: string; name: string }[];
 }) {
   const lane = draft.lanes.find((l) => l.key === step.lane);
   const outs = draft.edges.map((e, i) => ({ e, i })).filter((x) => x.e.from === step.key);
@@ -173,6 +176,13 @@ function StepForm({
           {charts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </label>
+      <label className="flex flex-col gap-1">
+        <span className={label}>What happens here (shown on the map)</span>
+        <textarea className={input + " h-auto min-h-16 py-1.5"} rows={3} value={step.description ?? ""}
+          placeholder="One or two sentences"
+          onChange={(e) => setStep({ description: e.target.value || null })} />
+      </label>
+      {productLines.length > 0 && <LinesForm step={step} setStep={setStep} productLines={productLines} charts={charts} />}
       <label className="flex flex-col gap-1">
         <span className={label}>Needs confirming (admins only)</span>
         <input className={input} value={step.note ?? ""} onChange={(e) => setStep({ note: e.target.value || null })} />
@@ -306,5 +316,81 @@ function LanesForm({
         </optgroup>
       </select>
     </div>
+  );
+}
+
+// Product lines: a step can be used on only some lines, and can have its own
+// name, SOP or detailed chart on a line.
+function LinesForm({
+  step, setStep, productLines, charts,
+}: {
+  step: Step;
+  setStep: (p: Partial<Step>) => void;
+  productLines: { key: string; name: string }[];
+  charts: { id: string; name: string }[];
+}) {
+  const only = step.lines ?? null;
+  const vers = step.versions ?? {};
+  const toggleLine = (k: string) => {
+    const cur = only ?? [];
+    const next = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
+    setStep({ lines: next.length ? next : null });
+  };
+  const setVer = (k: string, v: StepVersion | null) => {
+    const next = { ...vers };
+    if (v) next[k] = v; else delete next[k];
+    setStep({ versions: next });
+  };
+  const patchVer = (k: string, patch: Partial<StepVersion>) => {
+    const v: StepVersion = { ...(vers[k] ?? {}), ...patch };
+    (Object.keys(v) as (keyof StepVersion)[]).forEach((f) => { if (!v[f]) delete v[f]; });
+    setVer(k, v);
+  };
+  const chip = (on: boolean) => `h-8 rounded-full px-3 text-sm font-semibold border ${on ? "bg-btn border-btn text-white" : "border-line"}`;
+
+  return (
+    <details className="flex flex-col gap-2 rounded-lg border border-line p-2" open={!!only || Object.keys(vers).length > 0}>
+      <summary className="cursor-pointer text-sm font-semibold">Product lines</summary>
+      <div className="flex flex-col gap-3 pt-2">
+        <div className="flex flex-col gap-1">
+          <span className={label}>Used on</span>
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={chip(!only)} onClick={() => setStep({ lines: null })}>All lines</button>
+            {productLines.map((l) => (
+              <button key={l.key} type="button" aria-pressed={!!only?.includes(l.key)} className={chip(!!only?.includes(l.key))}
+                onClick={() => toggleLine(l.key)}>{l.name}</button>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-col gap-2">
+          <span className={label}>Own version on a line</span>
+          {productLines.filter((l) => !only || only.includes(l.key)).map((l) => {
+            const v = vers[l.key];
+            return (
+              <div key={l.key} className="flex flex-col gap-1">
+                <label className="flex items-center gap-2 text-sm font-semibold">
+                  <input type="checkbox" checked={!!v} onChange={(e) => setVer(l.key, e.target.checked ? {} : null)} />
+                  {l.name}
+                </label>
+                {v && (
+                  <div className="ml-6 grid gap-1.5">
+                    <input className={input} placeholder={`Name on ${l.name} jobs (blank = same)`} value={v.label ?? ""}
+                      onChange={(e) => patchVer(l.key, { label: e.target.value })} />
+                    <input className={input} list="sop-ids" placeholder="SOP ID (blank = same)" value={v.sop_id ?? ""}
+                      onChange={(e) => patchVer(l.key, { sop_id: e.target.value.toUpperCase() })} />
+                    <select className={input} value={v.drill_id ?? ""} onChange={(e) => patchVer(l.key, { drill_id: e.target.value })}>
+                      <option value="">Detailed chart: same</option>
+                      {charts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                    <input className={input} placeholder="What happens here (blank = same)" value={v.description ?? ""}
+                      onChange={(e) => patchVer(l.key, { description: e.target.value })} />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </details>
   );
 }

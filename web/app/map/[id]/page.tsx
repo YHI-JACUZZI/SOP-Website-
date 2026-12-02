@@ -17,7 +17,7 @@ export default async function MapPage({
   const { id } = await params;
   const { error, notice } = await searchParams;
   const supabase = await createClient();
-  const [profile, chart, charts, { data: sops }, { data: roles }, { data: departments }] = await Promise.all([
+  const [profile, chart, charts, { data: sops }, { data: roles }, { data: departments }, productLines] = await Promise.all([
     getMyProfile(),
     getWorkflow(id),
     listMyWorkflows(),
@@ -25,6 +25,8 @@ export default async function MapPage({
     supabase.from("sops").select("id, title, revision, status").neq("status", "archived"),
     supabase.from("roles").select("id, name, department_id").order("name"),
     supabase.from("departments").select("id, name").order("name"),
+    // Empty until 0012_map_subflows_and_lines.sql has been run.
+    supabase.from("product_lines").select("key, name").eq("active", true).order("sort").then((r) => (r.data ?? []) as { key: string; name: string }[]),
   ]);
   // Not found and not allowed look the same.
   if (!chart) notFound();
@@ -35,6 +37,7 @@ export default async function MapPage({
   return (
     <AppShell profile={profile}>
       <main className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-4 px-4 py-6 sm:px-6">
+        <Link href="/map" className="self-start text-sm font-semibold text-accent">← Back to the zoomable map</Link>
         <nav aria-label="Charts" className="flex flex-wrap gap-2 text-sm">
           {charts.map((c) => (
             <Link key={c.id} href={`/map/${c.id}`} aria-current={c.id === workflow.id ? "page" : undefined}
@@ -72,6 +75,7 @@ export default async function MapPage({
           roles={roles ?? []}
           departments={departments ?? []}
           isAdmin={isAdmin}
+          productLines={productLines}
         />
       </main>
     </AppShell>

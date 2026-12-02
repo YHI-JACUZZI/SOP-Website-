@@ -32,7 +32,17 @@ export type Step = {
   owner_role_id: number | null;
   owner_department_id: number | null;
   note: string | null;
+  // Added by 0012_map_subflows_and_lines.sql (empty until that file is run).
+  description?: string | null;
+  lines?: string[] | null;
+  versions?: Record<string, StepVersion> | null;
 };
+
+// A different name, SOP or detailed chart for one product line.
+export type StepVersion = { label?: string; sop_id?: string; drill_id?: string; description?: string };
+
+const STEP_FIELDS = "workflow_id, key, label, type, lane, col, row, sop_id, drill_id, owner_role_id, owner_department_id, note";
+const STEP_FIELDS_NEW = `${STEP_FIELDS}, description, lines, versions`;
 
 const SUMMARY_FIELDS = "id, name, parent_id, department:departments(name)";
 
@@ -57,12 +67,42 @@ export async function getWorkflow(id: string): Promise<{ workflow: Workflow; ste
       .select(`${SUMMARY_FIELDS}, summary, department_id, parent_step, lanes, edges, routing`)
       .eq("id", id)
       .maybeSingle<Workflow>(),
-    supabase
-      .from("workflow_steps")
-      .select("key, label, type, lane, col, row, sop_id, drill_id, owner_role_id, owner_department_id, note")
-      .eq("workflow_id", id)
-      .returns<Step[]>(),
+    selectSteps(id),
   ]);
   if (!workflow) return null;
-  return { workflow, steps: steps ?? [] };
+  return { workflow, steps: (steps ?? []) as unknown as Step[] };
+}
+
+// Steps with the newer fields, or without them if 0012 hasn't been run yet.
+async function selectSteps(chartId?: string) {
+  const supabase = await createClient();
+  const get = (fields: string) => {
+    const q = supabase.from("workflow_steps").select(fields);
+    return chartId ? q.eq("workflow_id", chartId) : q;
+  };
+  const first = await get(STEP_FIELDS_NEW);
+  if (!first.error) return first;
+  return get(STEP_FIELDS);
+}
+
+export type MapChart = Workflow & { summary: string | null; steps: Step[] };
+
+// Every chart this person may see, with its steps, for the zoomable map.
+export async function getAllCharts(): Promise<MapChart[]> {
+  const supabase = await createClient();
+  const [{ data: workflows }, { data: steps }] = await Promise.all([
+    supabase
+      .from("workflows")
+      .select(`${SUMMARY_FIELDS}, summary, department_id, parent_step, lanes, edges, routing`)
+      .order("sort")
+      .returns<Workflow[]>(),
+    selectSteps(),
+  ]);
+  const byChart = new Map<string, Step[]>();
+  for (const s of (steps ?? []) as unknown as (Step & { workflow_id?: string })[]) {
+    const id = s.workflow_id!;
+    if (!byChart.has(id)) byChart.set(id, []);
+    byChart.get(id)!.push(s);
+  }
+  return (workflows ?? []).map((w) => ({ ...w, steps: byChart.get(w.id) ?? [] }));
 }
