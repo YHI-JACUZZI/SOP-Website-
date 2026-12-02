@@ -1,5 +1,9 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { createStepChart } from "@/app/map/actions";
 import type { Edge, Lane, Step, StepVersion } from "@/lib/workflows";
 
 export type Draft = { lanes: Lane[]; edges: Edge[]; steps: Step[] };
@@ -68,7 +72,8 @@ export default function ChartEditPanel({
 
       {step ? (
         <StepForm step={step} setStep={setStep} draft={draft} setDraft={setDraft} setSelKey={setSelKey}
-          sopIds={sopIds} charts={charts.filter((c) => c.id !== chartId)} productLines={productLines} />
+          sopIds={sopIds} charts={charts.filter((c) => c.id !== chartId)} productLines={productLines}
+          chartId={chartId} dirty={dirty} />
       ) : (
         <LanesForm draft={draft} setDraft={setDraft} roles={roles} departments={departments} />
       )}
@@ -111,7 +116,7 @@ export function blankStep(key: string, lane: string, col: number, row: number): 
 }
 
 function StepForm({
-  step, setStep, draft, setDraft, setSelKey, sopIds, charts, productLines,
+  step, setStep, draft, setDraft, setSelKey, sopIds, charts, productLines, chartId, dirty,
 }: {
   step: Step;
   setStep: (p: Partial<Step>) => void;
@@ -121,6 +126,8 @@ function StepForm({
   sopIds: string[];
   charts: { id: string; name: string }[];
   productLines: { key: string; name: string }[];
+  chartId: string;
+  dirty: boolean;
 }) {
   const lane = draft.lanes.find((l) => l.key === step.lane);
   const outs = draft.edges.map((e, i) => ({ e, i })).filter((x) => x.e.from === step.key);
@@ -169,13 +176,7 @@ function StepForm({
           onChange={(e) => setStep({ sop_id: e.target.value.toUpperCase() || null })} />
         <datalist id="sop-ids">{sopIds.map((id) => <option key={id} value={id} />)}</datalist>
       </label>
-      <label className="flex flex-col gap-1">
-        <span className={label}>Opens detailed chart</span>
-        <select className={input} value={step.drill_id ?? ""} onChange={(e) => setStep({ drill_id: e.target.value || null })}>
-          <option value="">None</option>
-          {charts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-      </label>
+      <SubChart step={step} setStep={setStep} lane={lane} charts={charts} chartId={chartId} dirty={dirty} />
       <label className="flex flex-col gap-1">
         <span className={label}>What happens here (shown on the map)</span>
         <textarea className={input + " h-auto min-h-16 py-1.5"} rows={3} value={step.description ?? ""}
@@ -392,5 +393,62 @@ function LinesForm({
         </div>
       </div>
     </details>
+  );
+}
+
+// Link a step to a detailed chart: pick one that exists, or make a new one
+// that starts with this step's lane.
+function SubChart({
+  step, setStep, lane, charts, chartId, dirty,
+}: {
+  step: Step;
+  setStep: (p: Partial<Step>) => void;
+  lane: Lane | undefined;
+  charts: { id: string; name: string }[];
+  chartId: string;
+  dirty: boolean;
+}) {
+  const router = useRouter();
+  const [made, setMade] = useState<{ id: string; name: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const all = [...charts, ...made.filter((m) => !charts.some((c) => c.id === m.id))];
+  const linked = all.find((c) => c.id === step.drill_id);
+
+  async function make() {
+    if (!lane) return;
+    setBusy(true);
+    setErr(null);
+    const res = await createStepChart({ parentId: chartId, name: step.label, lane });
+    setBusy(false);
+    if ("error" in res) { setErr(res.error); return; }
+    setMade((m) => [...m, res]);
+    setStep({ drill_id: res.id });
+    router.refresh();
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label className="flex flex-col gap-1">
+        <span className={label}>Opens detailed chart</span>
+        <select className={input} value={step.drill_id ?? ""} onChange={(e) => setStep({ drill_id: e.target.value || null })}>
+          <option value="">None</option>
+          {all.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      </label>
+      {!step.drill_id && (
+        <button type="button" className={small + " self-start"} disabled={busy || !lane} onClick={make}>
+          {busy ? "Making…" : "+ Create a detailed chart for this step"}
+        </button>
+      )}
+      {linked && (
+        dirty ? (
+          <p className="text-xs text-muted">Click <b>Save for everyone</b> to keep this link. Then you can open {linked.name} to build it.</p>
+        ) : (
+          <Link href={`/map/${linked.id}`} className="text-sm font-semibold text-accent">Open {linked.name} to edit it →</Link>
+        )
+      )}
+      {err && <p role="alert" className="text-sm text-danger">{err}</p>}
+    </div>
   );
 }

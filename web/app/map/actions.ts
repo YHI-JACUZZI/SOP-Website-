@@ -138,3 +138,41 @@ export async function deleteChart(formData: FormData) {
   revalidatePath("/map", "layout");
   redirect(`/map/company?notice=${encodeURIComponent("Chart deleted.")}`);
 }
+
+// A new detailed chart for one step, made from the chart editor. It starts with
+// the step's own lane and Start → First step → End. Returns the new chart so
+// the editor can link the step to it (the link is kept when the admin saves).
+export async function createStepChart(input: {
+  parentId: string;
+  name: string;
+  lane: Lane;
+}): Promise<{ id: string; name: string } | { error: string }> {
+  const me = await getMyProfile();
+  if (!me?.role?.is_admin) return { error: "Only admins can make charts." };
+  const name = input.name.replace(/\s+/g, " ").trim() || "New chart";
+  const supabase = await createClient();
+  const { data: parent } = await supabase.from("workflows").select("department_id").eq("id", input.parentId).maybeSingle();
+  const lane: Lane = { key: "l1", label: input.lane.label, color: input.lane.color };
+  if (input.lane.role_id) lane.role_id = input.lane.role_id;
+  if (input.lane.department_id) lane.department_id = input.lane.department_id;
+
+  const id = await freeId(supabase, name);
+  const { error } = await supabase.from("workflows").insert({
+    id, name, summary: null, department_id: (parent?.department_id as number | null) ?? null,
+    parent_id: input.parentId, sort: await nextSort(supabase), lanes: [lane],
+    edges: [{ from: "start", to: "s1" }, { from: "s1", to: "end" }],
+  });
+  if (error) return { error: `Couldn't make the chart: ${error.message}` };
+  const owner = { owner_role_id: lane.role_id ?? null, owner_department_id: lane.department_id ?? null };
+  const { error: e2 } = await supabase.from("workflow_steps").insert([
+    { workflow_id: id, key: "start", label: "Start", type: "terminal", lane: "l1", col: 0, row: 0, ...owner },
+    { workflow_id: id, key: "s1", label: "First step", type: "step", lane: "l1", col: 1, row: 0, ...owner },
+    { workflow_id: id, key: "end", label: "End", type: "terminal", lane: "l1", col: 2, row: 0, ...owner },
+  ]);
+  if (e2) {
+    await supabase.from("workflows").delete().eq("id", id);
+    return { error: `Couldn't add the first steps: ${e2.message}` };
+  }
+  revalidatePath("/map", "layout");
+  return { id, name };
+}
