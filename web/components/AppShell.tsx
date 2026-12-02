@@ -1,3 +1,4 @@
+import Heartbeat from "@/components/Heartbeat";
 import ShellChrome from "@/components/ShellChrome";
 import PageFade from "@/components/PageFade";
 import type { Profile } from "@/lib/profile";
@@ -19,6 +20,7 @@ export default async function AppShell({ profile, children }: { profile: Profile
         }}
         progress={progress}
       />
+      {profile && <Heartbeat />}
       <PageFade>{children}</PageFade>
     </div>
   );
