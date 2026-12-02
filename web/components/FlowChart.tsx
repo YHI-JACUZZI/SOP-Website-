@@ -94,7 +94,7 @@ function withJumps(routes: { pts: Pt[] }[]) {
 }
 
 export default function FlowChart({
-  workflow, steps, sops, readableCharts, charts, viewer, roles, departments, isAdmin,
+  workflow, steps, sops, readableCharts, charts, viewer, roles, departments, isAdmin, productLines = [],
 }: {
   workflow: Workflow;
   steps: Step[];
@@ -105,6 +105,7 @@ export default function FlowChart({
   roles: Role[];
   departments: Department[];
   isAdmin: boolean;
+  productLines?: { key: string; name: string }[];
 }) {
   const router = useRouter();
   // Edit mode (admins): changes go into a draft until "Save for everyone".
@@ -156,8 +157,9 @@ export default function FlowChart({
       w: workflow.id,
       new_lanes: draft.lanes,
       new_edges: draft.edges.filter((e) => keys.has(e.from) && keys.has(e.to)),
-      new_steps: draft.steps.map(({ key, label, type, lane, col, row, sop_id, drill_id, note }) => ({
+      new_steps: draft.steps.map(({ key, label, type, lane, col, row, sop_id, drill_id, note, description, lines, versions }) => ({
         key, label: label.trim(), type, lane, col, row, sop_id, drill_id, note,
+        description: description ?? null, lines: lines?.length ? lines : null, versions: versions ?? {},
       })),
     });
     setSaving(false);
@@ -399,7 +401,7 @@ export default function FlowChart({
           <ChartEditPanel draft={draft} setDraft={update} selKey={selKey} setSelKey={setSelKey}
             sopIds={sops.map((x) => x.id)} charts={charts} chartId={workflow.id} roles={roles} departments={departments}
             dirty={dirty} saving={saving} message={message} onSave={save} onCancel={stopEditing}
-            versions={versions} onRestore={restore} />
+            versions={versions} onRestore={restore} productLines={productLines} />
         ) : !sel ? (
           <>
             <p className="text-sm text-muted">
