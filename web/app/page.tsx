@@ -214,7 +214,7 @@ export default async function Home() {
             </section>
 
             <Link href="/map" className="lift flex flex-col gap-2 rounded-[var(--radius-card)] border border-white/10 bg-[#121110] p-5 text-white">
-              <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#f68c3a]">Company map</span>
+              <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#f68c3a]">Processes</span>
               <span className="font-display text-lg font-bold leading-snug">See where your steps fit in the whole job</span>
               <span className="text-sm font-semibold text-white/80">Open the map →</span>
             </Link>

@@ -71,7 +71,7 @@ export default async function MapHome({
         />
       ) : (
         <main className="mx-auto w-full max-w-3xl px-6 py-10">
-          <h1 className="font-display text-2xl font-bold">Company map</h1>
+          <h1 className="font-display text-2xl font-bold">Processes</h1>
           <p className="mt-2 text-muted">There are no charts you can see yet.</p>
         </main>
       )}

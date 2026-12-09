@@ -75,7 +75,7 @@ export default function ProcessMap({
   return (
     <div className="pmap">
       <div className="pm-top">
-        <h1>Company map</h1>
+        <h1>Processes</h1>
         <div className="pm-tools">
           {input.lines.length > 0 && (
             <div className="pm-seg" role="group" aria-label="Product line">
