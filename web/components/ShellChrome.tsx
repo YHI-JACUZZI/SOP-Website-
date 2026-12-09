@@ -10,7 +10,7 @@ import ThemeToggle from "@/components/ThemeToggle";
 import type { MyProgress } from "@/lib/progress";
 
 type Person = { name: string; email: string; role: string | null; isAdmin: boolean; isManager: boolean };
-type Item = { href: string; label: string; icon: IconName; match?: string[]; badge?: number; alert?: boolean };
+type Item = { href: string; label: string; icon: IconName; match?: string[]; badge?: number; alert?: boolean; recap?: boolean };
 
 // Pages that count as part of "Dashboard" in the side menu.
 const DASHBOARD = ["/", "/certificates", "/search"];
@@ -20,6 +20,12 @@ function isActive(path: string, item: Item) {
 }
 
 function SidebarBody({ groups, path, progress, pct }: { groups: { title: string; items: Item[] }[]; path: string; progress: MyProgress; pct: number }) {
+  // The My SOPs recap card: it sits outside the scrolling menu so it isn't cut off.
+  const [recap, setRecap] = useState<{ top: number; left: number } | null>(null);
+  const showRecap = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    setRecap({ top: Math.max(8, Math.min(r.top - 8, window.innerHeight - 220)), left: r.right + 10 });
+  };
   return (
   <div className="relative flex h-full flex-col gap-6 overflow-y-auto px-3.5 py-5"
     onScroll={(e) => { if (e.currentTarget.offsetHeight) lastScroll = e.currentTarget.scrollTop; }}>
@@ -36,6 +42,13 @@ function SidebarBody({ groups, path, progress, pct }: { groups: { title: string;
           const active = isActive(path, item);
           return (
             <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined}
+              {...(item.recap ? {
+                "aria-describedby": "my-sops-recap",
+                onMouseEnter: (e: React.MouseEvent<HTMLElement>) => showRecap(e.currentTarget),
+                onFocus: (e: React.FocusEvent<HTMLElement>) => showRecap(e.currentTarget),
+                onMouseLeave: () => setRecap(null),
+                onBlur: () => setRecap(null),
+              } : {})}
               className={`relative flex items-center gap-3 rounded-xl px-3 py-1.5 text-[15px] ${
                 active ? "font-bold text-foreground" : "text-nav-text hover:bg-nav-hover hover:text-foreground"
               }`}>
@@ -55,6 +68,33 @@ function SidebarBody({ groups, path, progress, pct }: { groups: { title: string;
         })}
       </nav>
     ))}
+
+    {recap && (
+      <div id="my-sops-recap" role="tooltip" style={{ top: recap.top, left: recap.left }}
+        className="pop pointer-events-none fixed z-[70] hidden w-72 rounded-2xl border border-line bg-surface p-4 shadow-xl lg:block">
+        <p className="mb-3 text-[15px] font-extrabold">My SOP trainings</p>
+        {progress.total === 0 ? (
+          <p className="text-sm text-muted">No SOPs assigned to you yet.</p>
+        ) : (
+          <div className="flex items-center gap-3.5">
+            <span className="relative flex size-16 shrink-0 items-center justify-center rounded-full"
+              style={{ background: `conic-gradient(var(--brand) ${pct}%, var(--track) 0)` }}>
+              <span className="flex size-[50px] items-center justify-center rounded-full bg-surface text-sm font-extrabold">{pct}%</span>
+            </span>
+            <span className="grid flex-1 grid-cols-2 gap-2">
+              <span className="flex flex-col rounded-xl bg-background px-2.5 py-2">
+                <b className="text-[22px] leading-tight">{progress.done}</b>
+                <span className="text-xs font-semibold text-muted">Complete</span>
+              </span>
+              <span className="flex flex-col rounded-xl bg-background px-2.5 py-2">
+                <b className={`text-[22px] leading-tight ${progress.overdue ? "text-danger" : ""}`}>{progress.open}</b>
+                <span className="text-xs font-semibold text-muted">Open{progress.overdue ? <><br />{progress.overdue} overdue</> : null}</span>
+              </span>
+            </span>
+          </div>
+        )}
+      </div>
+    )}
 
     {progress.total > 0 && (
       <Link href="/" className="mt-auto flex items-center gap-3 rounded-2xl border border-line bg-surface p-3.5 hover:border-accent">
@@ -156,7 +196,7 @@ export default function ShellChrome({ person, progress }: { person: Person; prog
       title: "My work",
       items: [
         { href: "/", label: "Dashboard", icon: "home", match: DASHBOARD, badge: progress.open, alert: progress.overdue > 0 },
-        { href: "/sops", label: "My SOPs", icon: "doc" },
+        { href: "/sops", label: "My SOPs", icon: "doc", recap: true },
         { href: "/onboarding", label: "Onboarding", icon: "check" },
         { href: "/dept", label: "My department", icon: "team" },
       ],
@@ -164,9 +204,10 @@ export default function ShellChrome({ person, progress }: { person: Person; prog
     {
       title: "Company",
       items: [
-        { href: "/map", label: "Company map", icon: "map" },
-        { href: "/handbook", label: "Employee handbook", icon: "book" },
+        { href: "/departments", label: "SOPs", icon: "grid" },
+        { href: "/map", label: "Processes", icon: "flow" },
         { href: "/policies", label: "Policies", icon: "shield" },
+        { href: "/handbook", label: "Employee handbook", icon: "book" },
         { href: "/people", label: "People", icon: "people" },
         { href: "/org", label: "Org chart", icon: "org" },
       ],
