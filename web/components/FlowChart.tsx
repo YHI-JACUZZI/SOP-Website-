@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ChartEditPanel, { clean, type Draft, type Version } from "@/components/ChartEditPanel";
-import { customRoute, nearestSide, type Box } from "@/lib/process-map/edgePath";
+import { anchor, customRoute, nearestSide, SIDES, type Box } from "@/lib/process-map/edgePath";
 import { createClient } from "@/lib/supabase/client";
 import type { Edge, Step, Workflow } from "@/lib/workflows";
 
@@ -132,7 +132,6 @@ export default function FlowChart({
   const [selEdge, setSelEdge] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const handledAt = useRef(0); // last arrow-handle press, so its click doesn't clear the selection
-  const lastBend = useRef<{ i: number; k: number; t: number } | null>(null);
   const editing = draft !== null;
   const wf = useMemo(() => {
     if (!draft) return workflow;
@@ -285,19 +284,22 @@ export default function FlowChart({
   function pickEdge(i: number) { setSelEdge(i); setSelKey(null); }
 
   // ----- Reshaping an arrow -----
-  // Turn an automatic arrow into a hand-shaped one with the same corners.
-  function materialize(e: Edge, pts: Pt[]): Edge {
-    if (e.via?.length) return e;
-    const A = geo.pos[e.from], B = geo.pos[e.to];
-    return {
-      ...e, route: undefined, exit: undefined,
-      fromSide: e.fromSide ?? nearestSide(boxOf(A), pts[0]),
-      toSide: e.toSide ?? nearestSide(boxOf(B), pts[pts.length - 1]),
-      via: pts.slice(1, -1).map(([x, y]) => pxToGrid(x, y)),
-    };
+  // Each end sits on one of a step's 4 connection points (the middle of a side),
+  // and the line is made of straight arms that can be slid sideways.
+  // Turn an automatic arrow into a shaped one with the same arms. Returns null
+  // when its arms can't be kept as they are (it then takes the standard shape).
+  function materialize(e: Edge, pts: Pt[]): { edge: Edge; same: boolean } {
+    if (e.via?.length) return { edge: e, same: true };
+    const A = boxOf(geo.pos[e.from]), B = boxOf(geo.pos[e.to]);
+    const fromSide = e.fromSide ?? nearestSide(A, pts[0]), toSide = e.toSide ?? nearestSide(B, pts[pts.length - 1]);
+    const base = { ...e, route: undefined, exit: undefined, fromSide, toSide };
+    const trial = { ...base, via: pts.slice(1, -1).map(([x, y]) => pxToGrid(x, y)) };
+    if (trial.via.length && customRoute(A, B, trial, gridToPx)?.length === pts.length) return { edge: trial, same: true };
+    const elbow = customRoute(A, B, base, gridToPx) ?? pts;
+    return { edge: { ...base, via: elbow.slice(1, -1).map(([x, y]) => pxToGrid(x, y)) }, same: false };
   }
 
-  function onHandleDown(ev: ReactPointerEvent<SVGElement>, i: number, kind: "from" | "to" | "via" | "add", k: number) {
+  function onHandleDown(ev: ReactPointerEvent<SVGElement>, i: number, kind: "from" | "to" | "arm", k: number) {
     if (!draft) return;
     ev.stopPropagation();
     ev.preventDefault(); // no text selection or native drag, which would cancel the pointer
@@ -305,24 +307,15 @@ export default function FlowChart({
     const r = geo.routes.find((x) => x.ei === i);
     if (!r) return;
     const e = draft.edges[i];
-    // A quick second press on a bend removes it.
-    const now = Date.now(), last = lastBend.current;
-    lastBend.current = { i, k, t: now };
-    if (kind === "via" && e.via?.length && last && last.i === i && last.k === k && now - last.t < 400) {
-      lastBend.current = null;
-      removeBend(i, k);
+    if (kind === "from" || kind === "to") {
+      svgRef.current?.setPointerCapture(ev.pointerId);
+      setEdrag({ i, kind, vi: -1, edge: e, moved: false });
       return;
     }
-    svgRef.current?.setPointerCapture(ev.pointerId);
-    if (kind === "from" || kind === "to") { setEdrag({ i, kind, vi: -1, edge: e, moved: false }); return; }
     const m = materialize(e, r.pts);
-    const via = [...(m.via ?? [])];
-    if (kind === "add") {
-      // k is the segment: a new bend goes at its middle.
-      const P = r.pts[k], Q = r.pts[k + 1];
-      via.splice(k, 0, pxToGrid((P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2));
-    }
-    setEdrag({ i, kind: "via", vi: k, edge: { ...m, via }, moved: false });
+    if (!m.same) { update({ ...draft, edges: draft.edges.map((x, j) => (j === i ? clean(m.edge) : x)) }); return; }
+    svgRef.current?.setPointerCapture(ev.pointerId);
+    setEdrag({ i, kind: "via", vi: k, edge: m.edge, moved: false });
   }
 
   function onHandleMove(ev: ReactPointerEvent<SVGSVGElement>) {
@@ -330,22 +323,23 @@ export default function FlowChart({
     const p = toChart(ev);
     const e = edrag.edge, orig = draft.edges[edrag.i];
     if (edrag.kind === "via") {
-      const r = geo.routes.find((x) => x.ei === edrag.i);
-      const prev = r?.pts[edrag.vi], next = r?.pts[edrag.vi + 2];
-      // Line up with the points either side when close, else snap to an eighth of the grid.
-      let x = p.x, y = p.y;
-      const near = (a: number, b: number | undefined) => b !== undefined && Math.abs(a - b) < 12;
-      const g = pxToGrid(x, y);
-      let [c, rr] = [Math.round(g[0] * 8) / 8, Math.round(g[1] * 8) / 8];
-      if (near(x, prev?.[0])) { x = prev![0]; c = pxToGrid(x, 0)[0]; } else if (near(x, next?.[0])) { x = next![0]; c = pxToGrid(x, 0)[0]; }
-      if (near(y, prev?.[1])) { y = prev![1]; rr = pxToGrid(0, y)[1]; } else if (near(y, next?.[1])) { y = next![1]; rr = pxToGrid(0, y)[1]; }
-      const via = [...(e.via ?? [])];
-      via[edrag.vi] = [c, rr];
+      // Slide arm k (between points k and k+1, which are bends k-1 and k) sideways.
+      const via = [...(e.via ?? [])], a = edrag.vi - 1, b = edrag.vi;
+      if (!via[a] || !via[b]) return;
+      const g = pxToGrid(p.x, p.y);
+      if (Math.abs(via[a][0] - via[b][0]) < 1e-6) {
+        const c = Math.round(g[0] * 8) / 8;
+        via[a] = [c, via[a][1]]; via[b] = [c, via[b][1]];
+      } else {
+        const r = Math.round(g[1] * 8) / 8;
+        via[a] = [via[a][0], r]; via[b] = [via[b][0], r];
+      }
       setEdrag({ ...edrag, edge: { ...e, via }, moved: true });
       return;
     }
-    // An end: drop it on another step to reconnect, or anywhere to pick the side it uses.
+    // An end: drop it on another step to reconnect, or near its step to pick a connection point.
     const end = edrag.kind === "from" ? "from" : "to", other = end === "from" ? e.to : e.from;
+    const sideKey = end === "from" ? "fromSide" : "toSide";
     let key = orig[end];
     for (const s of draft.steps) {
       const P = geo.pos[s.key];
@@ -356,7 +350,8 @@ export default function FlowChart({
     const P = geo.pos[key];
     if (!P) return;
     const side = nearestSide(boxOf(P), p);
-    setEdrag({ ...edrag, moved: true, edge: { ...e, route: undefined, exit: undefined, [end]: key, [end === "from" ? "fromSide" : "toSide"]: side } });
+    const same = key === orig[end] && side === orig[sideKey];
+    setEdrag({ ...edrag, moved: true, edge: { ...orig, route: undefined, exit: undefined, [end]: key, [sideKey]: side, via: same ? orig.via : undefined } });
   }
 
   function onHandleUp() {
@@ -366,13 +361,6 @@ export default function FlowChart({
     handledAt.current = Date.now();
     if (!d.moved) return;
     update({ ...draft, edges: draft.edges.map((e, j) => (j === d.i ? clean(d.edge) : e)) });
-  }
-
-  function removeBend(i: number, vi: number) {
-    if (!draft) return;
-    const e = draft.edges[i];
-    const via = (e.via ?? []).filter((_, j) => j !== vi);
-    update({ ...draft, edges: draft.edges.map((x, j) => (j === i ? clean({ ...e, via }) : x)) });
   }
 
   const sopById = new Map(sops.map((s) => [s.id, s]));
@@ -504,35 +492,44 @@ export default function FlowChart({
               const r = geo.routes.find((x) => x.ei === selEdge);
               if (!r) return null;
               const pts = r.pts, n = pts.length;
-              const shaped = !!draft.edges[selEdge]?.via?.length;
               return (
                 <g aria-label="Arrow handles">
+                  {edrag && edrag.kind !== "via" && (() => {
+                    // The 4 connection points of the step the dragged end is on.
+                    const end = edrag.kind === "from" ? "from" : "to";
+                    const P = geo.pos[edrag.edge[end]];
+                    if (!P) return null;
+                    const on = edrag.edge[end === "from" ? "fromSide" : "toSide"];
+                    return SIDES.map((sd) => {
+                      const [x, y] = anchor(boxOf(P), sd);
+                      return <circle key={sd} cx={x} cy={y} r={5} className="pointer-events-none"
+                        style={{ fill: sd === on ? "var(--accent)" : "var(--surface)", stroke: "var(--accent)", strokeWidth: 1.5 }} />;
+                    });
+                  })()}
                   {pts.slice(1).map((Q, k) => {
                     const P = pts[k];
-                    if (Math.hypot(Q[0] - P[0], Q[1] - P[1]) < 34 || edrag) return null;
+                    // Only the arms between two bends slide; the ones on a step stay put.
+                    if (k < 1 || k + 1 > n - 2) return null;
+                    const len = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
+                    if (len < 16) return null;
+                    const vert = Math.abs(P[0] - Q[0]) < 0.5;
                     const mx = (P[0] + Q[0]) / 2, my = (P[1] + Q[1]) / 2;
                     return (
-                      <g key={`a${k}`} className="cursor-copy touch-none" onPointerDown={(e) => onHandleDown(e, selEdge, "add", k)}>
-                        <title>Drag to add a bend</title>
-                        <circle cx={mx} cy={my} r={7} style={{ fill: "var(--surface)", stroke: "var(--accent)", strokeWidth: 1.5 }} />
-                        <path d={`M${mx - 3.5},${my} H${mx + 3.5} M${mx},${my - 3.5} V${my + 3.5}`} style={{ stroke: "var(--accent)", strokeWidth: 1.5 }} />
-                      </g>
+                      <rect key={`a${k}`} x={mx - (vert ? 4 : 11)} y={my - (vert ? 11 : 4)} width={vert ? 8 : 22} height={vert ? 22 : 8} rx={4}
+                        className={`${vert ? "cursor-ew-resize" : "cursor-ns-resize"} touch-none`}
+                        onPointerDown={(e) => onHandleDown(e, selEdge, "arm", k)}
+                        style={{ fill: "var(--surface)", stroke: "var(--accent)", strokeWidth: 2 }}>
+                        <title>{vert ? "Drag left or right to move this part of the line" : "Drag up or down to move this part of the line"}</title>
+                      </rect>
                     );
                   })}
-                  {pts.slice(1, -1).map((P, k) => (
-                    <rect key={`v${k}`} x={P[0] - 6} y={P[1] - 6} width={12} height={12} rx={shaped ? 3 : 6}
-                      className="cursor-move touch-none" onPointerDown={(e) => onHandleDown(e, selEdge, "via", k)}
-                      style={{ fill: shaped ? "var(--accent)" : "var(--surface)", stroke: "var(--accent)", strokeWidth: 1.5 }}>
-                      <title>{shaped ? "Drag to move this bend. Double-click to remove it." : "Drag to move this corner"}</title>
-                    </rect>
-                  ))}
                   {(["from", "to"] as const).map((end) => {
                     const P = end === "from" ? pts[0] : pts[n - 1];
                     return (
                       <circle key={end} cx={P[0]} cy={P[1]} r={8} className="cursor-grab touch-none"
                         onPointerDown={(e) => onHandleDown(e, selEdge, end, 0)}
                         style={{ fill: end === "to" ? "var(--accent)" : "var(--surface)", stroke: "var(--accent)", strokeWidth: 2.5 }}>
-                        <title>{end === "from" ? "Drag to move where the arrow starts" : "Drag to move where the arrow lands, or onto another step"}</title>
+                        <title>{end === "from" ? "Drag to another side of the step to change where the arrow starts" : "Drag to another side, or onto another step, to change where the arrow lands"}</title>
                       </circle>
                     );
                   })}

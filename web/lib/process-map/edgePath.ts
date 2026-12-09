@@ -38,7 +38,12 @@ export function customRoute(A: Box, B: Box, e: Shaped, toPx: (c: number, r: numb
   const fs = e.fromSide ?? nearestSide(A, via[0] ?? [B.x, B.y]);
   const ts = e.toSide ?? nearestSide(B, via[via.length - 1] ?? [A.x, A.y]);
   const s = anchor(A, fs), t = anchor(B, ts);
-  if (via.length) return [s, ...via, t];
+  if (via.length) {
+    // Saved arms only hold while every part is straight across or straight down
+    // (a step that moved can break that); otherwise use the standard shape.
+    const pts: Pt[] = [s, ...via, t];
+    if (pts.every((p, i) => i === 0 || Math.abs(p[0] - pts[i - 1][0]) < 0.5 || Math.abs(p[1] - pts[i - 1][1]) < 0.5)) return pts;
+  }
   // No bends: leave each side straight out, then join with right angles,
   // picking the shortest join that doesn't cut through either step.
   const STUB = 18;
