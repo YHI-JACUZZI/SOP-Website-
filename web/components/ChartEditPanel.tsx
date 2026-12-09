@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createStepChart } from "@/app/map/actions";
 import type { Edge, Lane, Step, StepVersion } from "@/lib/workflows";
+import { SIDES, type Side } from "@/lib/process-map/edgePath";
 
 export type Draft = { lanes: Lane[]; edges: Edge[]; steps: Step[] };
 export type Version = { id: number; saved_at: string; who: string | null };
@@ -19,13 +20,15 @@ const small = "h-8 rounded-md px-2 text-sm font-semibold border border-line disa
 export const newKey = () => "s" + Date.now().toString(36) + Math.floor(Math.random() * 1000).toString(36);
 
 export default function ChartEditPanel({
-  draft, setDraft, selKey, setSelKey, sopIds, charts, chartId, roles, departments,
+  draft, setDraft, selKey, setSelKey, selEdge = null, setSelEdge = () => {}, sopIds, charts, chartId, roles, departments,
   dirty, saving, message, onSave, onCancel, versions, onRestore, productLines = [],
 }: {
   draft: Draft;
   setDraft: (d: Draft) => void;
   selKey: string | null;
   setSelKey: (k: string | null) => void;
+  selEdge?: number | null;
+  setSelEdge?: (i: number | null) => void;
   sopIds: string[];
   charts: { id: string; name: string }[];
   chartId: string;
@@ -70,7 +73,9 @@ export default function ChartEditPanel({
         + Add a step
       </button>
 
-      {step ? (
+      {selEdge !== null ? (
+        <EdgeForm i={selEdge} draft={draft} setDraft={setDraft} setSelEdge={setSelEdge} setSelKey={setSelKey} />
+      ) : step ? (
         <StepForm step={step} setStep={setStep} draft={draft} setDraft={setDraft} setSelKey={setSelKey}
           sopIds={sopIds} charts={charts.filter((c) => c.id !== chartId)} productLines={productLines}
           chartId={chartId} dirty={dirty} />
@@ -101,7 +106,7 @@ export default function ChartEditPanel({
         )}
       </details>
       <p className="text-xs text-muted">
-        Drag a step to move it to another lane or column. Click a step to edit it, or click empty space to edit lanes.
+        Drag a step to move it to another lane or column. Click a step to edit it, click an arrow to reshape it, or click empty space to edit lanes.
       </p>
     </div>
   );
@@ -201,12 +206,14 @@ function StepForm({
             </div>
             <div className="grid grid-cols-2 gap-2">
               <input className={input} placeholder="Label (Yes, No…)" value={e.label ?? ""} onChange={(ev) => setEdge(i, { label: ev.target.value })} />
-              <select className={input} value={e.exit === "bottom" ? "bottom" : e.route ?? ""}
+              <select className={input} value={e.fromSide || e.toSide || e.via?.length ? "custom" : e.exit === "bottom" ? "bottom" : e.route ?? ""}
                 onChange={(ev) => {
                   const val = ev.target.value;
-                  setEdge(i, val === "bottom" ? { exit: "bottom", route: undefined } : { exit: undefined, route: (val || undefined) as Edge["route"] });
+                  const auto = { fromSide: undefined, toSide: undefined, via: undefined };
+                  setEdge(i, val === "bottom" ? { ...auto, exit: "bottom", route: undefined } : { ...auto, exit: undefined, route: (val || undefined) as Edge["route"] });
                 }}>
                 <option value="">Auto</option>
+                {(e.fromSide || e.toSide || e.via?.length) && <option value="custom" disabled>Shaped by hand</option>}
                 <option value="rv">Right, then down</option>
                 <option value="bottom">Down, then right</option>
                 <option value="lv">Back left (loop)</option>
@@ -248,11 +255,83 @@ function StepForm({
   );
 }
 
-function clean(e: Edge): Edge {
+const SIDE_NAMES: Record<Side, string> = { top: "Top", right: "Right side", bottom: "Bottom", left: "Left side" };
+
+// The side panel for one arrow, shown when an arrow is clicked on the chart.
+function EdgeForm({
+  i, draft, setDraft, setSelEdge, setSelKey,
+}: {
+  i: number;
+  draft: Draft;
+  setDraft: (d: Draft) => void;
+  setSelEdge: (i: number | null) => void;
+  setSelKey: (k: string | null) => void;
+}) {
+  const e = draft.edges[i];
+  if (!e) return null;
+  const set = (patch: Partial<Edge>) => setDraft({ ...draft, edges: draft.edges.map((x, j) => (j === i ? clean({ ...x, ...patch }) : x)) });
+  const name = (k: string) => draft.steps.find((s) => s.key === k)?.label ?? k;
+  const shaped = !!(e.fromSide || e.toSide || e.via?.length);
+  const sidePick = (which: "fromSide" | "toSide") => (
+    <select className={input} value={e[which] ?? ""} onChange={(ev) => set({ [which]: (ev.target.value || undefined) as Side | undefined })}>
+      <option value="">Automatic</option>
+      {SIDES.map((sd) => <option key={sd} value={sd}>{SIDE_NAMES[sd]}</option>)}
+    </select>
+  );
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        <h3 className="flex-1 font-semibold">Arrow</h3>
+        <button type="button" className="text-sm text-accent underline" onClick={() => setSelEdge(null)}>Close</button>
+      </div>
+      <p className="text-sm">
+        <button type="button" className="text-accent underline" onClick={() => setSelKey(e.from)}>{name(e.from)}</button>
+        {" → "}
+        <button type="button" className="text-accent underline" onClick={() => setSelKey(e.to)}>{name(e.to)}</button>
+      </p>
+      <label className="flex flex-col gap-1">
+        <span className={label}>Label</span>
+        <input className={input} placeholder="Yes, No…" value={e.label ?? ""} onChange={(ev) => set({ label: ev.target.value })} />
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="flex flex-col gap-1"><span className={label}>Leaves from</span>{sidePick("fromSide")}</label>
+        <label className="flex flex-col gap-1"><span className={label}>Lands on</span>{sidePick("toSide")}</label>
+      </div>
+      <label className="flex flex-col gap-1">
+        <span className={label}>Points to</span>
+        <select className={input} value={e.to} onChange={(ev) => set({ to: ev.target.value })}>
+          {draft.steps.filter((s) => s.key !== e.from).map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+        </select>
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={small} disabled={!e.via?.length} onClick={() => set({ via: undefined })}>
+          Remove bends{e.via?.length ? ` (${e.via.length})` : ""}
+        </button>
+        <button type="button" className={small} disabled={!shaped && !e.route && !e.exit}
+          onClick={() => set({ fromSide: undefined, toSide: undefined, via: undefined, route: undefined, exit: undefined })}>
+          Reset to automatic
+        </button>
+        <button type="button" className={small + " text-danger"} onClick={() => {
+          setDraft({ ...draft, edges: draft.edges.filter((_, j) => j !== i) });
+          setSelEdge(null);
+        }}>Delete arrow</button>
+      </div>
+      <p className="text-xs text-muted">
+        On the chart: drag the round handles to move where the arrow starts or lands (drop the end on another step to point it there).
+        Drag a + to add a bend, drag a square to move it, and click a square twice quickly to remove it.
+      </p>
+    </div>
+  );
+}
+
+export function clean(e: Edge): Edge {
   const out: Edge = { from: e.from, to: e.to };
   if (e.label) out.label = e.label;
   if (e.route) out.route = e.route;
   if (e.exit) out.exit = e.exit;
+  if (e.fromSide) out.fromSide = e.fromSide;
+  if (e.toSide) out.toSide = e.toSide;
+  if (e.via?.length) out.via = e.via;
   return out;
 }
 

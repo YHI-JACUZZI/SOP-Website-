@@ -1,8 +1,13 @@
 import { createClient } from "@/lib/supabase/server";
+import type { Side } from "@/lib/process-map/edgePath";
 
 // A lane belongs to a role or a department; its steps take that owner.
 export type Lane = { key: string; label: string; color: string; rows?: number; role_id?: number; department_id?: number };
-export type Edge = { from: string; to: string; label?: string; route?: "lv" | "rv" | "down-over"; exit?: "bottom" };
+// fromSide/toSide/via: an arrow an admin shaped by hand (see lib/process-map/edgePath.ts).
+export type Edge = {
+  from: string; to: string; label?: string; route?: "lv" | "rv" | "down-over"; exit?: "bottom";
+  fromSide?: Side; toSide?: Side; via?: [number, number][];
+};
 
 export type WorkflowSummary = {
   id: string;
