@@ -3,12 +3,16 @@
 // opens up as you zoom in (or click it). Plain DOM code, because it redraws on
 // every animation frame; the React page around it only shows the step drawer.
 
+import { customRoute, type Shaped } from "./edgePath";
+
+export type EdgeIn = { from: string; to: string; label?: string } & Shaped;
+
 export type ChartIn = {
   id: string;
   name: string;
   summary: string | null;
   lanes: { key: string; label: string; color: string; rows?: number; role_id?: number; department_id?: number }[];
-  edges: { from: string; to: string; label?: string }[];
+  edges: EdgeIn[];
   steps: StepIn[];
 };
 
@@ -127,7 +131,7 @@ type Flow = {
   parent: Node | null;
   lanes: Lane[];
   nodes: Node[];
-  edges: { from: string; to: string; label?: string }[];
+  edges: EdgeIn[];
   byId: Record<string, Node>;
   edgeEls: Edge[];
   g: SVGGElement;
@@ -270,8 +274,10 @@ export function createMap(stage: HTMLElement, svg: SVGSVGElement, input: MapInpu
     const L = pts[pts.length - 1];
     return d + ` L${L[0]},${L[1]}`;
   }
-  function drawEdge(F: Flow, e: { from: string; to: string; label?: string }, parent: Element): Edge {
-    const A = F.byId[e.from], B = F.byId[e.to], pts = route(A, B);
+  function drawEdge(F: Flow, e: EdgeIn, parent: Element): Edge {
+    const A = F.byId[e.from], B = F.byId[e.to];
+    const box = (n: Node) => ({ x: n.x, y: n.y, hw: n.w / 2, hh: n.h / 2 });
+    const pts = customRoute(box(A), box(B), e, (c, r) => [F.gut + c * COLW, F.head + r * ROWH]) ?? route(A, B);
     const g = el("g", { class: "edge" }, parent);
     const n = pts.length, [ex, ey] = pts[n - 1], [px, py] = pts[n - 2], L = Math.hypot(ex - px, ey - py) || 1, ux = (ex - px) / L, uy = (ey - py) / L;
     const head = 10, wide = 5.5;

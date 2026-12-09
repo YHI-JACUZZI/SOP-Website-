@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import ChartEditPanel, { type Draft, type Version } from "@/components/ChartEditPanel";
+import ChartEditPanel, { clean, type Draft, type Version } from "@/components/ChartEditPanel";
+import { customRoute, nearestSide, type Box } from "@/lib/process-map/edgePath";
 import { createClient } from "@/lib/supabase/client";
 import type { Edge, Step, Workflow } from "@/lib/workflows";
 
@@ -38,8 +39,19 @@ function half(s: Step) {
 type Pt = [number, number];
 type Pos = { x: number; y: number; s: Step };
 
+const boxOf = (P: Pos): Box => { const h = half(P.s); return { x: P.x, y: P.y, hw: h.w, hh: h.h }; };
+// Hand-shaped arrows store bends in grid units (see lib/process-map/edgePath.ts).
+const gridToPx = (c: number, r: number): Pt => [HEAD + c * COLW, r * ROWH + 12];
+const pxToGrid = (x: number, y: number): Pt => [(x - HEAD) / COLW, (y - 12) / ROWH];
+
 // Same arrow routing as the test site, so charts look the same.
 function route(A: Pos, B: Pos, o: Edge, vertical: boolean) {
+  const custom = customRoute(boxOf(A), boxOf(B), o, gridToPx);
+  if (custom) {
+    const [a, b] = custom;
+    const lx = a[1] === b[1] ? (a[0] + b[0]) / 2 - 10 : a[0] + 6, ly = a[1] === b[1] ? a[1] - 8 : (a[1] + b[1]) / 2;
+    return { pts: custom, lx, ly, label: o.label };
+  }
   const ha = half(A.s), hb = half(B.s);
   const tb = (P: Pos, h: { h: number }, down: boolean) => (down ? P.y - h.h : P.y + h.h);
   let pts: Pt[];
@@ -73,7 +85,7 @@ function withJumps(routes: { pts: Pt[] }[]) {
   return routes.map((r, ri) => {
     let d = `M${r.pts[0][0]},${r.pts[0][1]}`;
     for (const [P, Q] of segs[ri]) {
-      if (Math.abs(P[1] - Q[1]) > 0.5) { d += ` V${Q[1]}`; continue; }
+      if (Math.abs(P[1] - Q[1]) > 0.5) { d += Math.abs(P[0] - Q[0]) > 0.5 ? ` L${Q[0]},${Q[1]}` : ` V${Q[1]}`; continue; }
       const y = P[1], dir = Q[0] > P[0] ? 1 : -1, lo = Math.min(P[0], Q[0]), hi = Math.max(P[0], Q[0]);
       const xs = new Set<number>();
       segs.forEach((ss, j) => {
@@ -115,9 +127,18 @@ export default function FlowChart({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [versions, setVersions] = useState<Version[] | null>(null);
   const [drag, setDrag] = useState<{ key: string; dx: number; dy: number; x0: number; y0: number } | null>(null);
+  // Arrow being reshaped: the live copy of the arrow while a handle is dragged.
+  const [edrag, setEdrag] = useState<{ i: number; kind: "from" | "to" | "via"; vi: number; edge: Edge; moved: boolean } | null>(null);
+  const [selEdge, setSelEdge] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const handledAt = useRef(0); // last arrow-handle press, so its click doesn't clear the selection
+  const lastBend = useRef<{ i: number; k: number; t: number } | null>(null);
   const editing = draft !== null;
-  const wf = editing ? { ...workflow, lanes: draft.lanes, edges: draft.edges } : workflow;
+  const wf = useMemo(() => {
+    if (!draft) return workflow;
+    const edges = edrag ? draft.edges.map((e, j) => (j === edrag.i ? edrag.edge : e)) : draft.edges;
+    return { ...workflow, lanes: draft.lanes, edges };
+  }, [workflow, draft, edrag]);
   const st = editing ? draft.steps : steps;
   const update = (d: Draft) => { setDraft(d); setDirty(true); setMessage(null); };
 
@@ -138,6 +159,7 @@ export default function FlowChart({
     setDirty(false);
     setMessage(null);
     setSelKey(null);
+    setSelEdge(null);
     setViewAs("all");
     void loadVersions();
   }
@@ -146,6 +168,7 @@ export default function FlowChart({
     if (dirty && !window.confirm("Throw away your unsaved changes?")) return;
     setDraft(null);
     setSelKey(null);
+    setSelEdge(null);
   }
 
   async function save() {
@@ -215,8 +238,8 @@ export default function FlowChart({
       pos[s.key] = { x: HEAD + s.col * COLW + COLW / 2, y: ly.y + s.row * ROWH + ROWH / 2 + 12, s };
     }
     const routes = wf.edges
-      .filter((e) => pos[e.from] && pos[e.to])
-      .map((e) => route(pos[e.from], pos[e.to], e, wf.routing === "vertical"));
+      .map((e, ei) => (pos[e.from] && pos[e.to] ? { ...route(pos[e.from], pos[e.to], e, wf.routing === "vertical"), ei } : null))
+      .filter((r) => r !== null);
     return { laneY, W, H, pos, routes, paths: withJumps(routes) };
   }, [wf, st, editing]);
 
@@ -246,7 +269,7 @@ export default function FlowChart({
     if (!drag || !draft) return;
     const d = drag;
     setDrag(null);
-    if (Math.hypot(d.dx, d.dy) < 5) { setSelKey(d.key); return; }
+    if (Math.hypot(d.dx, d.dy) < 5) { pickStep(d.key); return; }
     const p = toChart(e);
     const col = Math.max(0, Math.floor((p.x - HEAD) / COLW));
     let lane = wf.lanes[wf.lanes.length - 1], row = 0;
@@ -255,7 +278,101 @@ export default function FlowChart({
       if (p.y < ly.y + ly.rows * ROWH) { lane = l; row = Math.max(0, Math.min(ly.rows - 1, Math.floor((p.y - ly.y) / ROWH))); break; }
     }
     update({ ...draft, steps: draft.steps.map((s) => (s.key === d.key ? { ...s, col, row, lane: lane.key } : s)) });
-    setSelKey(d.key);
+    pickStep(d.key);
+  }
+
+  function pickStep(k: string | null) { setSelKey(k); setSelEdge(null); }
+  function pickEdge(i: number) { setSelEdge(i); setSelKey(null); }
+
+  // ----- Reshaping an arrow -----
+  // Turn an automatic arrow into a hand-shaped one with the same corners.
+  function materialize(e: Edge, pts: Pt[]): Edge {
+    if (e.via?.length) return e;
+    const A = geo.pos[e.from], B = geo.pos[e.to];
+    return {
+      ...e, route: undefined, exit: undefined,
+      fromSide: e.fromSide ?? nearestSide(boxOf(A), pts[0]),
+      toSide: e.toSide ?? nearestSide(boxOf(B), pts[pts.length - 1]),
+      via: pts.slice(1, -1).map(([x, y]) => pxToGrid(x, y)),
+    };
+  }
+
+  function onHandleDown(ev: ReactPointerEvent<SVGElement>, i: number, kind: "from" | "to" | "via" | "add", k: number) {
+    if (!draft) return;
+    ev.stopPropagation();
+    ev.preventDefault(); // no text selection or native drag, which would cancel the pointer
+    handledAt.current = Date.now();
+    const r = geo.routes.find((x) => x.ei === i);
+    if (!r) return;
+    const e = draft.edges[i];
+    // A quick second press on a bend removes it.
+    const now = Date.now(), last = lastBend.current;
+    lastBend.current = { i, k, t: now };
+    if (kind === "via" && e.via?.length && last && last.i === i && last.k === k && now - last.t < 400) {
+      lastBend.current = null;
+      removeBend(i, k);
+      return;
+    }
+    svgRef.current?.setPointerCapture(ev.pointerId);
+    if (kind === "from" || kind === "to") { setEdrag({ i, kind, vi: -1, edge: e, moved: false }); return; }
+    const m = materialize(e, r.pts);
+    const via = [...(m.via ?? [])];
+    if (kind === "add") {
+      // k is the segment: a new bend goes at its middle.
+      const P = r.pts[k], Q = r.pts[k + 1];
+      via.splice(k, 0, pxToGrid((P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2));
+    }
+    setEdrag({ i, kind: "via", vi: k, edge: { ...m, via }, moved: false });
+  }
+
+  function onHandleMove(ev: ReactPointerEvent<SVGSVGElement>) {
+    if (!edrag || !draft) return;
+    const p = toChart(ev);
+    const e = edrag.edge, orig = draft.edges[edrag.i];
+    if (edrag.kind === "via") {
+      const r = geo.routes.find((x) => x.ei === edrag.i);
+      const prev = r?.pts[edrag.vi], next = r?.pts[edrag.vi + 2];
+      // Line up with the points either side when close, else snap to an eighth of the grid.
+      let x = p.x, y = p.y;
+      const near = (a: number, b: number | undefined) => b !== undefined && Math.abs(a - b) < 12;
+      const g = pxToGrid(x, y);
+      let [c, rr] = [Math.round(g[0] * 8) / 8, Math.round(g[1] * 8) / 8];
+      if (near(x, prev?.[0])) { x = prev![0]; c = pxToGrid(x, 0)[0]; } else if (near(x, next?.[0])) { x = next![0]; c = pxToGrid(x, 0)[0]; }
+      if (near(y, prev?.[1])) { y = prev![1]; rr = pxToGrid(0, y)[1]; } else if (near(y, next?.[1])) { y = next![1]; rr = pxToGrid(0, y)[1]; }
+      const via = [...(e.via ?? [])];
+      via[edrag.vi] = [c, rr];
+      setEdrag({ ...edrag, edge: { ...e, via }, moved: true });
+      return;
+    }
+    // An end: drop it on another step to reconnect, or anywhere to pick the side it uses.
+    const end = edrag.kind === "from" ? "from" : "to", other = end === "from" ? e.to : e.from;
+    let key = orig[end];
+    for (const s of draft.steps) {
+      const P = geo.pos[s.key];
+      if (!P || s.key === other) continue;
+      const b = boxOf(P);
+      if (Math.abs(p.x - b.x) <= b.hw + 8 && Math.abs(p.y - b.y) <= b.hh + 8) { key = s.key; break; }
+    }
+    const P = geo.pos[key];
+    if (!P) return;
+    const side = nearestSide(boxOf(P), p);
+    setEdrag({ ...edrag, moved: true, edge: { ...e, route: undefined, exit: undefined, [end]: key, [end === "from" ? "fromSide" : "toSide"]: side } });
+  }
+
+  function onHandleUp() {
+    if (!edrag || !draft) return;
+    const d = edrag;
+    setEdrag(null);
+    handledAt.current = Date.now();
+    if (!d.moved) return;
+    update({ ...draft, edges: draft.edges.map((e, j) => (j === d.i ? clean(d.edge) : e)) });
+  }
+
+  function removeBend(i: number, vi: number) {
+    if (!draft) return;
+    const e = draft.edges[i];
+    const via = (e.via ?? []).filter((_, j) => j !== vi);
+    update({ ...draft, edges: draft.edges.map((x, j) => (j === i ? clean({ ...e, via }) : x)) });
   }
 
   const sopById = new Map(sops.map((s) => [s.id, s]));
@@ -297,18 +414,22 @@ export default function FlowChart({
         </div>
 
         <div className="overflow-auto rounded-xl bg-surface border border-line">
-          <svg ref={svgRef} onClick={(e) => { if (editing && e.target === e.currentTarget) setSelKey(null); }} viewBox={`0 0 ${geo.W} ${geo.H}`} width={zoom === null ? "100%" : geo.W * zoom} height={zoom === null ? undefined : geo.H * zoom} role="img"
-            aria-label={`${workflow.name} flowchart`} className="block">
+          <svg ref={svgRef} onPointerMove={edrag ? onHandleMove : undefined} onPointerUp={edrag ? onHandleUp : undefined}
+            onClick={(e) => { if (Date.now() - handledAt.current < 400) return; if (editing && e.target === e.currentTarget) pickStep(null); }} viewBox={`0 0 ${geo.W} ${geo.H}`} width={zoom === null ? "100%" : geo.W * zoom} height={zoom === null ? undefined : geo.H * zoom} role="img"
+            aria-label={`${workflow.name} flowchart`} className={`block ${editing ? "select-none" : ""}`}>
             <defs>
               <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0,0 L10,5 L0,10 z" style={{ fill: "var(--muted)" }} />
+              </marker>
+              <marker id="arr-sel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" style={{ fill: "var(--accent)" }} />
               </marker>
             </defs>
             {wf.lanes.map((l, i) => {
               const ly = geo.laneY[l.key];
               return (
                 <g key={l.key}>
-                  <rect x={0} y={ly.y} width={geo.W} height={ly.rows * ROWH} onClick={() => editing && setSelKey(null)} style={{ fill: i % 2 ? "var(--lane-b)" : "var(--lane-a)" }} />
+                  <rect x={0} y={ly.y} width={geo.W} height={ly.rows * ROWH} onClick={() => editing && pickStep(null)} style={{ fill: i % 2 ? "var(--lane-b)" : "var(--lane-a)" }} />
                   <line x1={0} y1={ly.y} x2={geo.W} y2={ly.y} style={{ stroke: "var(--line)" }} />
                   <rect x={0} y={ly.y + 8} width={4} height={ly.rows * ROWH - 16} rx={2} style={{ fill: v(l.color) }} />
                   <text x={14} y={ly.y + 22} className="font-mono text-[13px] font-medium uppercase tracking-wider" style={{ fill: v(l.color) }}>
@@ -319,7 +440,12 @@ export default function FlowChart({
             })}
             {geo.paths.map((d, i) => (
               <g key={i}>
-                <path d={d} markerEnd="url(#arr)" style={{ fill: "none", stroke: "var(--muted)", strokeWidth: 1.5 }} />
+                {editing && (
+                  <path d={d} className="cursor-pointer" onClick={() => pickEdge(geo.routes[i].ei)}
+                    style={{ fill: "none", stroke: "transparent", strokeWidth: 14 }} />
+                )}
+                <path d={d} markerEnd={selEdge === geo.routes[i].ei ? "url(#arr-sel)" : "url(#arr)"} className="pointer-events-none"
+                  style={{ fill: "none", stroke: selEdge === geo.routes[i].ei ? "var(--accent)" : "var(--muted)", strokeWidth: selEdge === geo.routes[i].ei ? 2.5 : 1.5 }} />
                 {geo.routes[i].label && geo.routes[i].lx !== undefined && (
                   <text x={geo.routes[i].lx} y={geo.routes[i].ly} className="font-mono text-[12.5px]" style={{ fill: "var(--muted)" }}>
                     {geo.routes[i].label}
@@ -374,6 +500,45 @@ export default function FlowChart({
                 </g>
               );
             })}
+            {editing && selEdge !== null && (() => {
+              const r = geo.routes.find((x) => x.ei === selEdge);
+              if (!r) return null;
+              const pts = r.pts, n = pts.length;
+              const shaped = !!draft.edges[selEdge]?.via?.length;
+              return (
+                <g aria-label="Arrow handles">
+                  {pts.slice(1).map((Q, k) => {
+                    const P = pts[k];
+                    if (Math.hypot(Q[0] - P[0], Q[1] - P[1]) < 34 || edrag) return null;
+                    const mx = (P[0] + Q[0]) / 2, my = (P[1] + Q[1]) / 2;
+                    return (
+                      <g key={`a${k}`} className="cursor-copy touch-none" onPointerDown={(e) => onHandleDown(e, selEdge, "add", k)}>
+                        <title>Drag to add a bend</title>
+                        <circle cx={mx} cy={my} r={7} style={{ fill: "var(--surface)", stroke: "var(--accent)", strokeWidth: 1.5 }} />
+                        <path d={`M${mx - 3.5},${my} H${mx + 3.5} M${mx},${my - 3.5} V${my + 3.5}`} style={{ stroke: "var(--accent)", strokeWidth: 1.5 }} />
+                      </g>
+                    );
+                  })}
+                  {pts.slice(1, -1).map((P, k) => (
+                    <rect key={`v${k}`} x={P[0] - 6} y={P[1] - 6} width={12} height={12} rx={shaped ? 3 : 6}
+                      className="cursor-move touch-none" onPointerDown={(e) => onHandleDown(e, selEdge, "via", k)}
+                      style={{ fill: shaped ? "var(--accent)" : "var(--surface)", stroke: "var(--accent)", strokeWidth: 1.5 }}>
+                      <title>{shaped ? "Drag to move this bend. Double-click to remove it." : "Drag to move this corner"}</title>
+                    </rect>
+                  ))}
+                  {(["from", "to"] as const).map((end) => {
+                    const P = end === "from" ? pts[0] : pts[n - 1];
+                    return (
+                      <circle key={end} cx={P[0]} cy={P[1]} r={8} className="cursor-grab touch-none"
+                        onPointerDown={(e) => onHandleDown(e, selEdge, end, 0)}
+                        style={{ fill: end === "to" ? "var(--accent)" : "var(--surface)", stroke: "var(--accent)", strokeWidth: 2.5 }}>
+                        <title>{end === "from" ? "Drag to move where the arrow starts" : "Drag to move where the arrow lands, or onto another step"}</title>
+                      </circle>
+                    );
+                  })}
+                </g>
+              );
+            })()}
           </svg>
         </div>
 
@@ -398,7 +563,8 @@ export default function FlowChart({
       <aside className="flex flex-col gap-3 self-start rounded-xl bg-surface p-5 border border-line">
         <h2 className="font-display text-lg font-bold">{editing ? "Edit chart" : "Step details"}</h2>
         {editing ? (
-          <ChartEditPanel draft={draft} setDraft={update} selKey={selKey} setSelKey={setSelKey}
+          <ChartEditPanel draft={draft} setDraft={update} selKey={selKey} setSelKey={pickStep}
+            selEdge={selEdge !== null && draft.edges[selEdge] ? selEdge : null} setSelEdge={(i) => (i === null ? setSelEdge(null) : pickEdge(i))}
             sopIds={sops.map((x) => x.id)} charts={charts} chartId={workflow.id} roles={roles} departments={departments}
             dirty={dirty} saving={saving} message={message} onSave={save} onCancel={stopEditing}
             versions={versions} onRestore={restore} productLines={productLines} />
