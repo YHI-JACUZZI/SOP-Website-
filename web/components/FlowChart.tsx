@@ -270,11 +270,19 @@ export default function FlowChart({
     setDrag(null);
     if (Math.hypot(d.dx, d.dy) < 5) { pickStep(d.key); return; }
     const p = toChart(e);
-    const col = Math.max(0, Math.floor((p.x - HEAD) / COLW));
+    // Snap the box's centre to the nearest half step, so a step can sit between two columns or rows.
+    const half2 = (v: number) => Math.round(v * 2) / 2;
+    const P = geo.pos[d.key];
+    const cx = (P?.x ?? p.x) + d.dx, cy = (P?.y ?? p.y) + d.dy;
+    const col = Math.max(0, half2((cx - HEAD) / COLW - 0.5));
     let lane = wf.lanes[wf.lanes.length - 1], row = 0;
     for (const l of wf.lanes) {
       const ly = geo.laneY[l.key];
-      if (p.y < ly.y + ly.rows * ROWH) { lane = l; row = Math.max(0, Math.min(ly.rows - 1, Math.floor((p.y - ly.y) / ROWH))); break; }
+      if (p.y < ly.y + ly.rows * ROWH || l === lane) {
+        lane = l;
+        row = Math.max(0, Math.min(ly.rows - 1, half2((cy - ly.y - 12) / ROWH - 0.5)));
+        break;
+      }
     }
     update({ ...draft, steps: draft.steps.map((s) => (s.key === d.key ? { ...s, col, row, lane: lane.key } : s)) });
     pickStep(d.key);

@@ -171,7 +171,9 @@ function StepForm({
         <label className="flex flex-col gap-1">
           <span className={label}>Row in lane</span>
           <select className={input} value={step.row} onChange={(e) => setStep({ row: Number(e.target.value) })}>
-            {Array.from({ length: lane?.rows ?? 1 }, (_, i) => <option key={i} value={i}>Row {i + 1}</option>)}
+            {Array.from({ length: (lane?.rows ?? 1) * 2 - 1 }, (_, i) => i / 2).map((r) => (
+              <option key={r} value={r}>{Number.isInteger(r) ? `Row ${r + 1}` : `Between rows ${r + 0.5} and ${r + 1.5}`}</option>
+            ))}
           </select>
         </label>
       )}
@@ -362,7 +364,7 @@ function LanesForm({
               <button type="button" className={small} aria-label="Move lane up" disabled={i === 0} onClick={() => swap(i, i - 1)}>↑</button>
               <button type="button" className={small} aria-label="Move lane down" disabled={i === lanes.length - 1} onClick={() => swap(i, i + 1)}>↓</button>
               <span className="ml-2 text-muted">Rows</span>
-              <button type="button" className={small} disabled={(l.rows ?? 1) <= 1 || maxRow(l) >= (l.rows ?? 1) - 1}
+              <button type="button" className={small} disabled={(l.rows ?? 1) <= 1 || Math.ceil(maxRow(l)) >= (l.rows ?? 1) - 1}
                 onClick={() => setLanes(lanes.map((x, j) => (j === i ? { ...x, rows: (x.rows ?? 1) - 1 } : x)))}>−</button>
               <span>{l.rows ?? 1}</span>
               <button type="button" className={small}
