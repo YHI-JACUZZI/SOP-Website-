@@ -255,7 +255,7 @@ function StepForm({
   );
 }
 
-const SIDE_NAMES: Record<Side, string> = { top: "Top", right: "Right side", bottom: "Bottom", left: "Left side" };
+const SIDE_NAMES: Record<Side, string> = { top: "Top", right: "Right", bottom: "Bottom", left: "Left" };
 
 // The side panel for one arrow, shown when an arrow is clicked on the chart.
 function EdgeForm({
@@ -273,7 +273,7 @@ function EdgeForm({
   const name = (k: string) => draft.steps.find((s) => s.key === k)?.label ?? k;
   const shaped = !!(e.fromSide || e.toSide || e.via?.length);
   const sidePick = (which: "fromSide" | "toSide") => (
-    <select className={input} value={e[which] ?? ""} onChange={(ev) => set({ [which]: (ev.target.value || undefined) as Side | undefined })}>
+    <select className={input} value={e[which] ?? ""} onChange={(ev) => set({ [which]: (ev.target.value || undefined) as Side | undefined, via: undefined })}>
       <option value="">Automatic</option>
       {SIDES.map((sd) => <option key={sd} value={sd}>{SIDE_NAMES[sd]}</option>)}
     </select>
@@ -299,14 +299,11 @@ function EdgeForm({
       </div>
       <label className="flex flex-col gap-1">
         <span className={label}>Points to</span>
-        <select className={input} value={e.to} onChange={(ev) => set({ to: ev.target.value })}>
+        <select className={input} value={e.to} onChange={(ev) => set({ to: ev.target.value, via: undefined })}>
           {draft.steps.filter((s) => s.key !== e.from).map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
         </select>
       </label>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={small} disabled={!e.via?.length} onClick={() => set({ via: undefined })}>
-          Remove bends{e.via?.length ? ` (${e.via.length})` : ""}
-        </button>
         <button type="button" className={small} disabled={!shaped && !e.route && !e.exit}
           onClick={() => set({ fromSide: undefined, toSide: undefined, via: undefined, route: undefined, exit: undefined })}>
           Reset to automatic
@@ -317,8 +314,8 @@ function EdgeForm({
         }}>Delete arrow</button>
       </div>
       <p className="text-xs text-muted">
-        On the chart: drag the round handles to move where the arrow starts or lands (drop the end on another step to point it there).
-        Drag a + to add a bend, drag a square to move it, and click a square twice quickly to remove it.
+        On the chart: drag a round end to another side of its step (top, right, bottom or left), or onto another step.
+        Drag the small bars on the line to slide that part of the line.
       </p>
     </div>
   );
