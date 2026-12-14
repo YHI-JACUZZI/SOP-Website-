@@ -38,7 +38,8 @@ export type Version = { label?: string; sop_id?: string; drill_id?: string; desc
 export type MapInput = {
   rootId: string;
   charts: Record<string, ChartIn>;
-  lines: { key: string; name: string }[];
+  // parent: the line a sub-type sits under (Jacuzzi for Sam's Club), else null.
+  lines: { key: string; name: string; parent?: string | null }[];
   roleDept: Record<number, number | null>;
   doneSops: string[];
 };
@@ -169,7 +170,19 @@ function wrap(s: string, max: number) {
 
 export function createMap(stage: HTMLElement, svg: SVGSVGElement, input: MapInput, ev: MapEvents): MapApi {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const LN: Record<string, string> = Object.fromEntries(input.lines.map((l) => [l.key, l.name]));
+  const PARENT: Record<string, string> = {};
+  input.lines.forEach((l) => { if (l.parent) PARENT[l.key] = l.parent; });
+  const LN: Record<string, string> = Object.fromEntries(input.lines.map((l) => {
+    const p = l.parent ? input.lines.find((x) => x.key === l.parent) : null;
+    return [l.key, p ? `${p.name}: ${l.name}` : l.name];
+  }));
+  // A step tagged Jacuzzi shows on every Jacuzzi sub-type; a step tagged
+  // Sam's Club shows when Sam's Club or Jacuzzi as a whole is picked.
+  const usedOn = (lines: string[] | null, l: string) =>
+    !lines || !l || lines.includes(l) || (!!PARENT[l] && lines.includes(PARENT[l])) || lines.some((x) => PARENT[x] === l);
+  // The step version to show: the sub-type's own, else its line's, else the normal one.
+  const versionFor = (n: Node, l: string) =>
+    !l || !n.vary ? "base" : n.vary[l] ? l : PARENT[l] && n.vary[PARENT[l]] ? PARENT[l] : "base";
   const done = new Set(input.doneSops);
   let LINE = "";
   let destroyed = false;
@@ -308,7 +321,7 @@ export function createMap(stage: HTMLElement, svg: SVGSVGElement, input: MapInpu
   }
   function lineTab(n: Node, face: Element) {
     let t = "";
-    if (LINE) { if (n.vary && n.vary[LINE]) t = `${LN[LINE] ?? LINE} version`; else if (n.lines) t = `${LN[LINE] ?? LINE} step`; }
+    if (LINE) { const vk = versionFor(n, LINE); if (vk !== "base") t = `${LN[vk] ?? vk} version`; else if (n.lines) t = `${LN[LINE] ?? LINE} step`; }
     else if (n.lines) t = n.lines.map((l) => LN[l] ?? l).join(" · ") + " only";
     else if (n.vary) t = "Varies by product line";
     if (!t) return;
@@ -743,10 +756,10 @@ export function createMap(stage: HTMLElement, svg: SVGSVGElement, input: MapInpu
     LINE = l;
     (function walk(F: Flow) {
       F.nodes.forEach((n) => {
-        const on = !n.lines || !l || n.lines.includes(l);
+        const on = usedOn(n.lines, l);
         if (n.off !== !on) { n.off = !on; n.g.classList.toggle("off", !on); }
         if (n.vary) {
-          const key = l && n.vary[l] ? l : "base";
+          const key = versionFor(n, l);
           if (key !== n.vkey) { n.vkey = key; swapVariant(n, key); changed.push(n); } else redrawFace(n, false);
         } else if (n.lines) redrawFace(n, false);
         Object.values(n.kgs).forEach((i) => walk(i.K));

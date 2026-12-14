@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import ChartTools from "@/components/ChartTools";
 import FlowChart from "@/components/FlowChart";
 import AppShell from "@/components/AppShell";
+import { fullLineName, listProductLines } from "@/lib/productLines";
 import { getMyProfile } from "@/lib/profile";
 import { createClient } from "@/lib/supabase/server";
 import { getWorkflow, listMyWorkflows } from "@/lib/workflows";
@@ -25,8 +26,8 @@ export default async function MapPage({
     supabase.from("sops").select("id, title, revision, status").neq("status", "archived"),
     supabase.from("roles").select("id, name, department_id").order("name"),
     supabase.from("departments").select("id, name").order("name"),
-    // Empty until 0012_map_subflows_and_lines.sql has been run.
-    supabase.from("product_lines").select("key, name").eq("active", true).order("sort").then((r) => (r.data ?? []) as { key: string; name: string }[]),
+    // Sub-types show with their line's name, e.g. "Jacuzzi: Sam's Club".
+    listProductLines().then((ls) => ls.map((l) => ({ key: l.key, name: fullLineName(l, ls) }))),
   ]);
   // Not found and not allowed look the same.
   if (!chart) notFound();

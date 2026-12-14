@@ -222,6 +222,7 @@ export default function ShellChrome({ person, progress }: { person: Person; prog
           ? ([
               { href: "/admin/import", label: "Import SOP", icon: "upload" },
               { href: "/admin/people", label: "Manage people", icon: "userPlus" },
+              { href: "/admin/lines", label: "Product lines", icon: "grid" },
             ] satisfies Item[])
           : []),
       ],

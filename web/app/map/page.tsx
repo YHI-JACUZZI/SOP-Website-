@@ -1,5 +1,6 @@
 import AppShell from "@/components/AppShell";
 import ProcessMap from "@/components/ProcessMap";
+import { listProductLines } from "@/lib/productLines";
 import { getMyProfile } from "@/lib/profile";
 import type { ChartIn, MapInput } from "@/lib/process-map/engine";
 import { createClient } from "@/lib/supabase/server";
@@ -22,8 +23,7 @@ export default async function MapHome({
     supabase.from("sops").select("id, title, status").neq("status", "archived"),
     supabase.from("roles").select("id, name, department_id"),
     supabase.from("departments").select("id, name").order("name"),
-    // Empty until 0012_map_subflows_and_lines.sql has been run.
-    supabase.from("product_lines").select("key, name").eq("active", true).order("sort").then((r) => r.data ?? []),
+    listProductLines(),
     profile ? supabase.from("completions").select("sop_id").eq("person_id", profile.id) : Promise.resolve({ data: [] }),
   ]);
 
@@ -34,7 +34,7 @@ export default async function MapHome({
       id: c.id, name: c.name, summary: c.summary, lanes: c.lanes, edges: c.edges,
       steps: c.steps.map((s) => ({ ...s, description: s.description ?? null, lines: s.lines ?? null, versions: s.versions ?? null })),
     }])),
-    lines: lines as { key: string; name: string }[],
+    lines: lines.map((l) => ({ key: l.key, name: l.name, parent: l.parent })),
     roleDept: Object.fromEntries((roles ?? []).map((r) => [r.id as number, (r.department_id as number | null) ?? null])),
     doneSops: [...new Set(((done ?? []) as { sop_id: string }[]).map((d) => d.sop_id))],
   };
