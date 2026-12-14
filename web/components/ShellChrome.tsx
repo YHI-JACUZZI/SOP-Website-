@@ -220,7 +220,7 @@ export default function ShellChrome({ person, progress }: { person: Person; prog
         { href: "/team", label: "Team progress", icon: "chart" },
         ...(person.isAdmin
           ? ([
-              { href: "/admin/import", label: "Import SOP", icon: "upload" },
+              { href: "/admin/import", label: "Import-Create", icon: "upload" },
               { href: "/admin/people", label: "Manage people", icon: "userPlus" },
             ] satisfies Item[])
           : []),
