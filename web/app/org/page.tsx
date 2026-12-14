@@ -1,3 +1,4 @@
+import Link from "next/link";
 import DashboardHeader from "@/components/DashboardHeader";
 import OrgChart from "@/components/OrgChart";
 import AppShell from "@/components/AppShell";
@@ -13,7 +14,7 @@ export default async function OrgChartPage() {
         <DashboardHeader profile={profile} active="org" />
         <p className="-mt-2 text-sm text-muted">
           Who reports to whom. People report to their department manager unless an admin picks someone else on Manage people.
-          {profile?.role?.is_admin && <> <a href="/admin/people" className="text-accent underline">Edit reporting lines</a></>}
+          {profile?.role?.is_admin && <> <Link href="/admin/people" className="text-accent underline">Edit reporting lines</Link></>}
         </p>
 
         <OrgChart people={people} myId={profile?.id} />

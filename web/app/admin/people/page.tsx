@@ -2,8 +2,9 @@ import { redirect } from "next/navigation";
 import AppShell from "@/components/AppShell";
 import { createClient } from "@/lib/supabase/server";
 import { getMyProfile, PROFILE_FIELDS, type Profile } from "@/lib/profile";
-import { AddPersonForm, SignInLinkButton } from "@/components/LinkForms";
-import PersonRow from "@/components/PersonRow";
+import { AddPersonForm } from "@/components/LinkForms";
+import PeopleTable, { type PeopleRow } from "@/components/PeopleTable";
+import { lastSignIns } from "@/lib/signIns";
 import { setPersonActive } from "./actions";
 
 type Role = { id: number; name: string; department: { name: string } | null };
@@ -21,23 +22,42 @@ export default async function ManagePeoplePage({
 
   const { error, notice } = await searchParams;
   const supabase = await createClient();
-  const [{ data: people }, { data: roles }] = await Promise.all([
+  const [{ data: people }, { data: roles }, signIns] = await Promise.all([
     supabase.from("profiles").select(`${PROFILE_FIELDS}, job_title, reports_to`).order("full_name", { nullsFirst: true }).order("email").returns<Person[]>(),
     supabase.from("roles").select("id, name, department:departments(name)").order("name").returns<Role[]>(),
+    lastSignIns(),
   ]);
   const everyone = people ?? [];
+  const byId = new Map(everyone.map((p) => [p.id, p]));
   const current = everyone.filter((p) => p.active);
   const removed = everyone.filter((p) => !p.active);
   const missingNames = current.filter((p) => !p.full_name).length;
 
+  const rows: PeopleRow[] = current.map((p) => {
+    const boss = p.reports_to ? byId.get(p.reports_to) : null;
+    const signIn = signIns?.has(p.id) ? signIns.get(p.id) ?? "never" : null;
+    return {
+      id: p.id,
+      name: nameOf(p),
+      email: p.email,
+      hasName: !!p.full_name,
+      jobTitle: p.job_title,
+      role: p.role?.name ?? null,
+      department: p.role?.department?.name ?? null,
+      reportsTo: boss ? nameOf(boss) : null,
+      lastSignIn: signIn,
+      isMe: p.id === me.id,
+    };
+  });
+
   return (
     <AppShell profile={me}>
 
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-8 px-4 py-10 sm:px-6">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-4 py-10 sm:px-6">
         <div>
           <h1 className="font-display text-3xl font-bold">Manage people</h1>
           <p className="text-muted">
-            Names, job titles and who reports to whom show on the dashboard, People and the Org chart.
+            Click anyone to change their name, title, who they report to, their role, or to get them a sign-in link.
             {missingNames > 0 && ` ${missingNames} ${missingNames === 1 ? "person has" : "people have"} no name yet.`}
           </p>
         </div>
@@ -45,22 +65,15 @@ export default async function ManagePeoplePage({
         {error && <p role="alert" className="rounded-lg bg-danger-bg p-3 text-sm text-danger">{error}</p>}
         {notice && <p role="status" className="rounded-lg bg-ok-bg p-3 text-sm text-ok">{notice}</p>}
 
-        <section className="flex flex-col gap-3 rounded-xl bg-surface p-5 border border-line">
-          <h2 className="font-display text-lg font-bold">Add someone</h2>
-          <p className="-mt-2 text-sm text-muted">Makes their account and gives you a sign-in link to send them yourself.</p>
+        <details className="group rounded-xl border border-line bg-surface p-5">
+          <summary className="cursor-pointer font-display text-lg font-bold">+ Add someone</summary>
+          <p className="mt-1 mb-3 text-sm text-muted">Makes their account and gives you a sign-in link to send them yourself.</p>
           <AddPersonForm roles={roles ?? []} />
-        </section>
+        </details>
 
         <section className="flex flex-col gap-3">
           <h2 className="font-display text-lg font-bold">Everyone ({current.length})</h2>
-          <ul className="flex flex-col gap-3">
-            {current.map((p) => (
-              <PersonRow key={p.id} p={p} roles={roles ?? []} isMe={p.id === me.id}
-                others={current.filter((x) => x.id !== p.id)}>
-                <SignInLinkButton email={p.email} />
-              </PersonRow>
-            ))}
-          </ul>
+          <PeopleTable rows={rows} />
         </section>
 
         {removed.length > 0 && (
