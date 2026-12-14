@@ -30,7 +30,39 @@ export default function ProcessMap({
   const [hint, setHint] = useState(true);
   const [failed, setFailed] = useState(false);
   const sopById = new Map(sops.map((s) => [s.id, s]));
-  const lineName = Object.fromEntries(input.lines.map((l) => [l.key, l.name]));
+  const lineName = Object.fromEntries(input.lines.map((l) => {
+    const p = l.parent ? input.lines.find((x) => x.key === l.parent) : null;
+    return [l.key, p ? `${p.name}: ${l.name}` : l.name];
+  }));
+  const topLines = input.lines.filter((l) => !l.parent);
+  const subsOf = (k: string) => input.lines.filter((l) => l.parent === k);
+  const parentOf = (k: string) => input.lines.find((l) => l.key === k)?.parent ?? null;
+  // The sub-type dropdown under a product line tab.
+  const [menu, setMenu] = useState<{ key: string; left: number; top: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
+      if (e instanceof PointerEvent && (e.target as Element)?.closest?.(".pm-menu, .pm-seg")) return;
+      setMenu(null);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", close);
+    window.addEventListener("resize", close);
+    menuRef.current?.querySelector<HTMLButtonElement>("button[aria-checked='true']")?.focus();
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", close);
+      window.removeEventListener("resize", close);
+    };
+  }, [menu]);
+  const pickLine = (k: string) => { setMenu(null); api.current?.setLine(k); };
+  const openMenu = (k: string, btn: HTMLElement) => {
+    if (menu?.key === k) { setMenu(null); return; }
+    const r = btn.getBoundingClientRect();
+    setMenu({ key: k, left: Math.min(r.left, window.innerWidth - 220), top: r.bottom + 6 });
+  };
 
   useEffect(() => {
     const stage = stageRef.current, svg = svgRef.current;
@@ -79,10 +111,37 @@ export default function ProcessMap({
         <div className="pm-tools">
           {input.lines.length > 0 && (
             <div className="pm-seg" role="group" aria-label="Product line">
-              <button type="button" aria-pressed={line === ""} onClick={() => api.current?.setLine("")}>All lines</button>
-              {input.lines.map((l) => (
-                <button key={l.key} type="button" aria-pressed={line === l.key} onClick={() => api.current?.setLine(l.key)}>{l.name}</button>
+              <button type="button" aria-pressed={line === ""} onClick={() => pickLine("")}>All lines</button>
+              {topLines.map((l) => {
+                const subs = subsOf(l.key);
+                const on = line === l.key || parentOf(line) === l.key;
+                if (!subs.length) {
+                  return <button key={l.key} type="button" aria-pressed={on} onClick={() => pickLine(l.key)}>{l.name}</button>;
+                }
+                const sub = parentOf(line) === l.key ? subs.find((x) => x.key === line) : null;
+                return (
+                  <button key={l.key} type="button" aria-pressed={on} aria-haspopup="menu" aria-expanded={menu?.key === l.key}
+                    className="pm-drop" onClick={(e) => openMenu(l.key, e.currentTarget)}>
+                    <span>{sub ? `${l.name}: ${sub.name}` : l.name}</span>
+                    <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" /></svg>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {menu && (
+            <div className="pm-menu" role="menu" ref={menuRef} style={{ left: menu.left, top: menu.top }}
+              aria-label={`${lineName[menu.key]} types`}>
+              <button type="button" role="menuitemradio" aria-checked={line === menu.key} onClick={() => pickLine(menu.key)}>
+                All {lineName[menu.key]}
+              </button>
+              <hr />
+              {subsOf(menu.key).map((s) => (
+                <button key={s.key} type="button" role="menuitemradio" aria-checked={line === s.key} onClick={() => pickLine(s.key)}>
+                  {s.name}
+                </button>
               ))}
+              {isAdmin && <><hr /><Link href="/admin/lines" className="pm-menu-edit">Edit types</Link></>}
             </div>
           )}
           <label>

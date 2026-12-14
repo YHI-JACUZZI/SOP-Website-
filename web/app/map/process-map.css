@@ -159,3 +159,14 @@ a.pm-sop:hover { border-color: var(--pm-accent); }
   .pm-svg .card, .pm-svg .stack rect, .pm-panel, .pm-crumbs button { transition: none; animation: none; }
   .pm-svg .edge.lit .line { animation: none; }
 }
+
+/* Product line tabs that open a dropdown of sub-types (Jacuzzi: Sam's Club…) */
+.pm-seg .pm-drop { display: inline-flex; align-items: center; gap: 4px; }
+.pm-seg .pm-drop svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
+.pm-seg .pm-drop[aria-expanded="true"] svg { transform: rotate(180deg); }
+.pm-menu { position: fixed; z-index: 40; min-width: 190px; max-width: 260px; padding: 5px; display: flex; flex-direction: column; background: var(--pm-surface); border: 1px solid var(--pm-line); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.18); animation: pm-pop 0.18s ease-out both; }
+.pm-menu button, .pm-menu-edit { text-align: left; border: 0; background: none; color: var(--pm-ink); font: inherit; font-size: 13.5px; font-weight: 600; padding: 8px 10px 8px 28px; border-radius: 8px; cursor: pointer; position: relative; }
+.pm-menu button:hover, .pm-menu button:focus-visible, .pm-menu-edit:hover { background: color-mix(in srgb, var(--pm-accent) 12%, transparent); outline: none; }
+.pm-menu button[aria-checked="true"]::before { content: ""; position: absolute; left: 11px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: var(--btn); }
+.pm-menu hr { border: 0; border-top: 1px solid var(--pm-line); margin: 4px 6px; }
+.pm-menu-edit { color: var(--pm-muted); font-size: 12.5px; }
