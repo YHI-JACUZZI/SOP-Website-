@@ -209,7 +209,7 @@ export default async function DepartmentSops({
         {body}
         {isAdmin && (
           <Link href="/admin/import" className="inline-flex h-10 items-center gap-2 self-start rounded-[var(--radius-ctl)] border border-dashed border-accent px-3.5 text-sm font-semibold text-accent">
-            <Icon name="plus" />Import an SOP
+            <Icon name="plus" />Import or create an SOP
           </Link>
         )}
       </main>
