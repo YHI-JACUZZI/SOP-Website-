@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import ChartEditPanel, { clean, type Draft, type Version } from "@/components/ChartEditPanel";
+import ChartEditPanel, { blankStep, clean, newKey, type Draft, type Version } from "@/components/ChartEditPanel";
+import { insertAfter, insertBefore, insertOnArrow } from "@/lib/process-map/insertStep";
 import { anchor, customRoute, nearestSide, SIDES, type Box } from "@/lib/process-map/edgePath";
 import { createClient } from "@/lib/supabase/client";
 import type { Edge, Step, Workflow } from "@/lib/workflows";
@@ -288,6 +289,53 @@ export default function FlowChart({
     pickStep(d.key);
   }
 
+  // ----- Adding a step right on the chart -----
+  // The "+" buttons open a column for the new step and slide the rest of the chart along.
+  type Plus = { id: string; x: number; y: number; title: string; run: () => void };
+  function insert(make: (c: Draft, s: Step) => Pick<Draft, "steps" | "edges"> | null) {
+    if (!draft) return;
+    const key = newKey();
+    const next = make(draft, blankStep(key, draft.lanes[0]?.key ?? "", 0, 0));
+    if (!next) return;
+    update({ ...draft, ...next });
+    pickStep(key);
+  }
+  const pluses: Plus[] = [];
+  if (editing && !drag && !edrag) {
+    const incoming = new Set(draft.edges.map((e) => e.to));
+    const sideBtn = (s: Step, where: "before" | "after") => {
+      const P = geo.pos[s.key];
+      if (!P) return;
+      const hw = half(s).w;
+      pluses.push({
+        id: `${where}-${s.key}`, x: P.x + (where === "before" ? -hw - 7 : hw + 7), y: P.y,
+        title: where === "before" ? `Add a step before "${s.label}"` : `Add a step after "${s.label}"`,
+        run: () => insert((c, n) => (where === "before" ? insertBefore(c, s.key, n) : insertAfter(c, s.key, n))),
+      });
+    };
+    for (const s of draft.steps) {
+      if (s.key === selKey) { sideBtn(s, "before"); sideBtn(s, "after"); }
+      else if (!incoming.has(s.key)) sideBtn(s, "before"); // the front of the chart
+    }
+    for (const r of geo.routes) {
+      if (r.ei === selEdge) continue; // that arrow shows its reshaping handles instead
+      // The middle of the arrow's longest straight part.
+      let best = { len: -1, x: 0, y: 0 };
+      r.pts.slice(1).forEach((Q, k) => {
+        const P = r.pts[k], len = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
+        if (len > best.len) best = { len, x: (P[0] + Q[0]) / 2, y: (P[1] + Q[1]) / 2 };
+      });
+      if (pluses.some((p) => Math.hypot(p.x - best.x, p.y - best.y) < 18)) continue;
+      const e = draft.edges[r.ei];
+      const a = draft.steps.find((s) => s.key === e.from), b = draft.steps.find((s) => s.key === e.to);
+      pluses.push({
+        id: `arrow-${r.ei}`, x: best.x, y: best.y,
+        title: `Add a step between "${a?.label ?? ""}" and "${b?.label ?? ""}"`,
+        run: () => insert((c, n) => insertOnArrow(c, r.ei, n)),
+      });
+    }
+  }
+
   function pickStep(k: string | null) { setSelKey(k); setSelEdge(null); }
   function pickEdge(i: number) { setSelEdge(i); setSelKey(null); }
 
@@ -496,6 +544,20 @@ export default function FlowChart({
                 </g>
               );
             })}
+            {pluses.map((p) => (
+              <g key={p.id} role="button" tabIndex={0} aria-label={p.title} className="group cursor-pointer outline-none"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => { e.stopPropagation(); handledAt.current = Date.now(); p.run(); }}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); p.run(); } }}>
+                <title>{p.title}</title>
+                <circle cx={p.x} cy={p.y} r={14} style={{ fill: "transparent" }} />
+                <circle cx={p.x} cy={p.y} r={8.5}
+                  className="opacity-80 transition-[opacity,stroke-width] group-hover:opacity-100 group-hover:[stroke-width:2.5] group-focus-visible:[stroke-width:3]"
+                  style={{ fill: "var(--surface)", stroke: "var(--accent)", strokeWidth: 1.5 }} />
+                <path d={`M${p.x - 4},${p.y} H${p.x + 4} M${p.x},${p.y - 4} V${p.y + 4}`} className="pointer-events-none"
+                  style={{ stroke: "var(--accent)", strokeWidth: 2, strokeLinecap: "round" }} />
+              </g>
+            ))}
             {editing && selEdge !== null && (() => {
               const r = geo.routes.find((x) => x.ei === selEdge);
               if (!r) return null;

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { createStepChart } from "@/app/map/actions";
 import type { Edge, Lane, Step, StepVersion } from "@/lib/workflows";
 import { SIDES, type Side } from "@/lib/process-map/edgePath";
+import { insertAfter, insertBefore } from "@/lib/process-map/insertStep";
 
 export type Draft = { lanes: Lane[]; edges: Edge[]; steps: Step[] };
 export type Version = { id: number; saved_at: string; who: string | null };
@@ -106,6 +107,7 @@ export default function ChartEditPanel({
         )}
       </details>
       <p className="text-xs text-muted">
+        Click a + on an arrow to add a step there; the rest of the chart slides over to make room. A clicked step also gets a + on each side.
         Drag a step to move it to another lane or column. Click a step to edit it, click an arrow to reshape it, or click empty space to edit lanes.
       </p>
     </div>
@@ -148,7 +150,8 @@ function StepForm({
       </div>
       <label className="flex flex-col gap-1">
         <span className={label}>Name</span>
-        <input className={input} value={step.label} onChange={(e) => setStep({ label: e.target.value })} />
+        <input key={step.key} className={input} value={step.label} onChange={(e) => setStep({ label: e.target.value })}
+          autoFocus={step.label === "New step"} onFocus={(e) => { if (e.target.value === "New step") e.target.select(); }} />
       </label>
       <div className="grid grid-cols-2 gap-2">
         <label className="flex flex-col gap-1">
@@ -234,15 +237,16 @@ function StepForm({
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={small} onClick={() => {
-          const key = newKey();
-          setDraft({
-            ...draft,
-            steps: [...draft.steps, blankStep(key, step.lane, step.col + 1, step.row)],
-            edges: [...draft.edges, { from: step.key, to: key }],
-          });
-          setSelKey(key);
-        }}>+ Add a step after this</button>
+        {(["before", "after"] as const).map((where) => (
+          <button key={where} type="button" className={small} onClick={() => {
+            const key = newKey();
+            const n = blankStep(key, step.lane, 0, 0);
+            const next = where === "before" ? insertBefore(draft, step.key, n) : insertAfter(draft, step.key, n);
+            if (!next) return;
+            setDraft({ ...draft, ...next });
+            setSelKey(key);
+          }}>+ Add a step {where}</button>
+        ))}
         <button type="button" className={small + " text-danger"} onClick={() => {
           if (!window.confirm(`Delete "${step.label}" and its arrows?`)) return;
           setDraft({
