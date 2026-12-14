@@ -102,7 +102,7 @@ export default async function LibrarySection({
           <form action={fileDocument} className="flex flex-col gap-3 rounded-xl bg-surface p-5 border border-line">
             <h3 className="font-display text-lg font-bold">Admins: add a document to {copy.title}</h3>
             <p className="text-sm text-muted">
-              First bring the Word file in with <Link href="/admin/import" className="text-accent underline">Import SOP</Link> (an ID
+              First bring the Word file in with <Link href="/admin/import" className="text-accent underline">Import-Create</Link> (an ID
               like {kind === "handbook" ? "SOP-HBK-001" : "SOP-POL-001"} works well), then file it here.
             </p>
             <input type="hidden" name="kind" value={kind} />
