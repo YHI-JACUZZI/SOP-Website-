@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ChartEditPanel, { blankStep, clean, newKey, type Draft, type Version } from "@/components/ChartEditPanel";
+import { isArrowKey, stepByArrowKey } from "@/lib/process-map/arrowKeys";
 import { insertAfter, insertBefore, insertOnArrow } from "@/lib/process-map/insertStep";
 import { anchor, customRoute, nearestSide, SIDES, type Box } from "@/lib/process-map/edgePath";
 import { createStepChart } from "@/app/map/actions";
@@ -282,6 +283,28 @@ export default function FlowChart({
     return { laneY, W, H, pos, routes, paths: withJumps(routes) };
   }, [wf, st, editing]);
 
+  // Viewing: the arrow keys walk the chart along its arrows (Left also goes back).
+  const svgWrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (editing || !selKey) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !isArrowKey(e.key)) return;
+      e.preventDefault();
+      const arrows = geo.routes.map((r) => ({ from: wf.edges[r.ei].from, to: wf.edges[r.ei].to, pts: r.pts }));
+      const k = stepByArrowKey(selKey, e.key, arrows);
+      if (!k) return;
+      setSelKey(k);
+      // Keep the step in view and give it keyboard focus.
+      const node = svgWrap.current?.querySelector<SVGGElement>(`[data-step="${CSS.escape(k)}"]`);
+      node?.focus({ preventScroll: true });
+      node?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editing, selKey, geo, wf]);
+
   // Pointer position in chart units.
   function toChart(e: { clientX: number; clientY: number }) {
     const m = svgRef.current?.getScreenCTM();
@@ -500,7 +523,7 @@ export default function FlowChart({
           </div>
         </div>
 
-        <div className="overflow-auto rounded-xl bg-surface border border-line">
+        <div ref={svgWrap} className="overflow-auto rounded-xl bg-surface border border-line">
           <svg ref={svgRef} onPointerMove={edrag ? onHandleMove : undefined} onPointerUp={edrag ? onHandleUp : undefined}
             onClick={(e) => { if (Date.now() - handledAt.current < 400) return; if (editing && e.target === e.currentTarget) pickStep(null); }} viewBox={`0 0 ${geo.W} ${geo.H}`} width={zoom === null ? "100%" : geo.W * zoom} height={zoom === null ? undefined : geo.H * zoom} role="img"
             aria-label={`${workflow.name} flowchart`} className={`block ${editing ? "select-none" : ""}`}>
@@ -551,7 +574,7 @@ export default function FlowChart({
               const lines = wrap(s.label, s.type === "decision" ? 10 : 15);
               const tw = half(s).w;
               return (
-                <g key={s.key} tabIndex={0} role="button" aria-label={`${s.label}, ${laneOf(s.lane).label}`}
+                <g key={s.key} data-step={s.key} tabIndex={0} role="button" aria-label={`${s.label}, ${laneOf(s.lane).label}`}
                   onClick={() => { if (!editing) setSelKey(s.key); }}
                   onPointerDown={(e) => onStepDown(e, s.key)} onPointerMove={onStepMove} onPointerUp={onStepUp}
                   transform={drag?.key === s.key ? `translate(${drag.dx},${drag.dy})` : undefined}
@@ -727,7 +750,7 @@ export default function FlowChart({
         ) : !sel ? (
           <>
             <p className="text-sm text-muted">
-              Click any step to see who owns it and open its SOP.
+              Click any step to see who owns it and open its SOP. Then use the arrow keys to follow the arrows (Left also goes back).
               {who && " Your steps are in full colour; the rest are faded."}
             </p>
             <dl className="grid grid-cols-[1fr_auto] gap-y-1 text-sm">
