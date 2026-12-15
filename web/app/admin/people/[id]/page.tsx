@@ -89,9 +89,19 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
         </section>
 
         <section className={card}>
-          <h2 className="font-display text-lg font-bold">Sign-in</h2>
-          <p className="-mt-2 text-sm text-muted">For a lost link, a forgotten password, or someone who never finished signing up.</p>
-          <SignInLinkButton email={p.email} />
+          {lastSignIn === "never" ? (
+            <>
+              <h2 className="font-display text-lg font-bold">Invite</h2>
+              <p className="-mt-2 text-sm text-muted">They haven&apos;t signed in yet. Make their link, then click &ldquo;Email invite&rdquo; to send it from your own email.</p>
+              <SignInLinkButton email={p.email} name={p.full_name} invite label="Make invite link" />
+            </>
+          ) : (
+            <>
+              <h2 className="font-display text-lg font-bold">Sign-in</h2>
+              <p className="-mt-2 text-sm text-muted">For a lost link or a forgotten password. Make a link, then copy it or email it to them.</p>
+              <SignInLinkButton email={p.email} name={p.full_name} />
+            </>
+          )}
         </section>
 
         <section className={card}>

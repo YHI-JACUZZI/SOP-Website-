@@ -3,6 +3,26 @@
 import { useActionState, useState } from "react";
 import { addPerson, signInLink, type LinkState } from "@/app/admin/people/actions";
 
+// A ready-written invite in the admin's own email app (Outlook, Gmail…).
+// The site itself sends nothing.
+function inviteMailto(state: LinkState) {
+  const first = state.name?.split(" ")[0];
+  const fresh = state.added || state.invite;
+  const subject = fresh ? "You're invited to the Yancey SOP site" : "Your sign-in link for the Yancey SOP site";
+  const body = [
+    `Hi${first ? " " + first : ""},`,
+    "",
+    fresh
+      ? "You've been added to our SOP site, where you'll find the SOPs, policies and training for your role. Click the link below to set your password and sign in:"
+      : "Here's a fresh link to sign in to our SOP site and set your password:",
+    "",
+    state.link,
+    "",
+    "The link works once and expires soon, so please use it today. After that, sign in with your email and password.",
+  ].join("\n");
+  return `mailto:${encodeURIComponent(state.email ?? "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
 function CopyLink({ state }: { state: LinkState }) {
   const [copied, setCopied] = useState(false);
   if (!state.link) return null;
@@ -14,12 +34,15 @@ function CopyLink({ state }: { state: LinkState }) {
       <div className="flex gap-2">
         <input readOnly value={state.link} aria-label="Sign-in link" onFocus={(e) => e.currentTarget.select()}
           className="h-9 min-w-0 flex-1 rounded-md border border-line bg-surface px-2 font-mono text-xs text-foreground" />
-        <button type="button" className="h-9 shrink-0 rounded-md bg-ok px-3 font-semibold text-white"
+        <button type="button" className="h-9 shrink-0 rounded-md px-3 font-semibold ring-1 ring-ok"
           onClick={() => navigator.clipboard.writeText(state.link!).then(() => setCopied(true))}>
           {copied ? "Copied" : "Copy"}
         </button>
+        <a href={inviteMailto(state)} className="inline-flex h-9 shrink-0 items-center rounded-md bg-ok px-3 font-semibold text-white">
+          Email invite
+        </a>
       </div>
-      <p className="text-xs">They click it, choose a password, and they&apos;re in.</p>
+      <p className="text-xs">&ldquo;Email invite&rdquo; opens a ready-written invite in your own email, addressed to them with the link in it. Check it and press Send. They click the link, choose a password, and they&apos;re in.</p>
     </div>
   );
 }
@@ -61,14 +84,16 @@ export function AddPersonForm({ roles }: { roles: { id: number; name: string; de
   );
 }
 
-export function SignInLinkButton({ email }: { email: string }) {
+export function SignInLinkButton({ email, name, invite, label = "Get sign-in link" }: { email: string; name?: string | null; invite?: boolean; label?: string }) {
   const [state, action, pending] = useActionState(signInLink, {});
   return (
     <div className="flex flex-col gap-2">
       <form action={action}>
         <input type="hidden" name="email" value={email} />
+        {name && <input type="hidden" name="name" value={name} />}
+        {invite && <input type="hidden" name="invite" value="1" />}
         <button type="submit" disabled={pending} className="text-sm font-semibold text-accent underline disabled:opacity-60">
-          {pending ? "Making link…" : "Get sign-in link"}
+          {pending ? "Making link…" : label}
         </button>
       </form>
       {state.error && <p role="alert" className="text-sm text-danger">{state.error}</p>}

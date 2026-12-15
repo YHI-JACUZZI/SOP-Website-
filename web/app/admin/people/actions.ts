@@ -62,7 +62,7 @@ export async function setPersonActive(formData: FormData) {
   redirect(`/admin/people?notice=${encodeURIComponent(active ? `${who} is back.` : `${who} has been removed. You can restore them at the bottom of the page.`)}`);
 }
 
-export type LinkState = { link?: string; email?: string; error?: string; added?: boolean };
+export type LinkState = { link?: string; email?: string; name?: string | null; error?: string; added?: boolean; invite?: boolean };
 
 const NO_KEY = "Adding people needs the Supabase secret key in Vercel first (one-time setup).";
 
@@ -94,7 +94,7 @@ export async function addPerson(_prev: LinkState, formData: FormData): Promise<L
   // The database creates their profile with the account; fill it in.
   await admin.from("profiles").update({ role_id: roleId, full_name: fullName, job_title: jobTitle }).eq("id", data.user.id);
   revalidatePath("/admin/people");
-  return { link: await siteLink(data.properties.hashed_token, "invite"), email, added: true };
+  return { link: await siteLink(data.properties.hashed_token, "invite"), email, name: fullName, added: true };
 }
 
 // A fresh sign-in link for someone who already has an account (lost link,
@@ -106,5 +106,5 @@ export async function signInLink(_prev: LinkState, formData: FormData): Promise<
   const email = String(formData.get("email") ?? "");
   const { data, error } = await admin.auth.admin.generateLink({ type: "recovery", email });
   if (error || !data.properties) return { error: `Couldn't make a link: ${error?.message}` };
-  return { link: await siteLink(data.properties.hashed_token, "recovery"), email };
+  return { link: await siteLink(data.properties.hashed_token, "recovery"), email, name: text(formData.get("name")), invite: formData.get("invite") === "1" };
 }
