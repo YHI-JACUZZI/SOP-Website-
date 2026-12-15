@@ -13,7 +13,7 @@ type Person = { name: string; email: string; role: string | null; isAdmin: boole
 type Item = { href: string; label: string; icon: IconName; match?: string[]; badge?: number; alert?: boolean; recap?: boolean };
 
 // Pages that count as part of "Dashboard" in the side menu.
-const DASHBOARD = ["/", "/certificates", "/search"];
+const DASHBOARD = ["/", "/search"];
 
 function isActive(path: string, item: Item) {
   return (item.match ?? [item.href]).some((m) => (m === "/" ? path === "/" : path === m || path.startsWith(`${m}/`)));
@@ -197,6 +197,7 @@ export default function ShellChrome({ person, progress }: { person: Person; prog
       items: [
         { href: "/", label: "Dashboard", icon: "home", match: DASHBOARD, badge: progress.open, alert: progress.overdue > 0 },
         { href: "/sops", label: "My SOPs", icon: "doc", recap: true },
+        { href: "/certificates", label: "My certificates", icon: "award" },
         { href: "/onboarding", label: "Onboarding", icon: "check" },
         { href: "/dept", label: "My department", icon: "team" },
       ],

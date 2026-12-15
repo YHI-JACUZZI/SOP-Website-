@@ -42,18 +42,21 @@ export default async function CertificatePage({
   const cert = signoff ?? refresher;
   if (!cert) notFound();
   const isRefresher = !signoff;
+  const mine = !!profile && profile.email === cert.person?.email;
   const who = cert.person?.full_name || cert.signed_name || cert.person?.email;
 
   return (
     <AppShell profile={profile}>
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6 print:p-0">
         <div className="flex flex-wrap items-center gap-3 print:hidden">
-          <Link href="/" className="flex-1 text-sm font-medium text-accent">← My dashboard</Link>
+          {mine
+            ? <Link href="/certificates" className="flex-1 text-sm font-medium text-accent">← My certificates</Link>
+            : <Link href="/team" className="flex-1 text-sm font-medium text-accent">← Team progress</Link>}
           <PrintButton />
         </div>
         {fresh && (
           <p role="status" className="rounded-lg bg-ok-bg p-3 text-sm font-semibold text-ok print:hidden">
-            Signed and saved. This certificate is kept under My certificates on your dashboard, and your manager can see it too.
+            Signed and saved. This certificate is kept under My certificates in the side menu, and your manager can see it too.
           </p>
         )}
 

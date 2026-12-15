@@ -5,14 +5,30 @@ import { getMyProfile } from "@/lib/profile";
 import { listMySops } from "@/lib/sops";
 import { createClient } from "@/lib/supabase/server";
 import {
-  shortDate, statusFor, STATUS_STYLE,
-  type Assignment, type Completion, type Refresher, type View,
+  isAssigned, shortDate, statusFor, STATUS_STYLE,
+  type Assignment, type Completion, type Refresher, type Status, type View,
 } from "@/lib/tracking";
 
 const ORDER = { overdue: 0, refresh: 1, reread: 2, reading: 3, todo: 4, done: 5 } as const;
 
-// My SOPs: every SOP for your role, with where you are on each one.
-export default async function MySops() {
+// The dashboard tiles open this page with one of these filters.
+const FILTERS = {
+  all: { label: "All my SOPs", empty: "No SOPs for your role yet.", keep: () => true },
+  open: { label: "To finish", empty: "Nothing left to finish. You're all caught up.", keep: (s: Status) => s !== "done" },
+  overdue: { label: "Overdue", empty: "Nothing is overdue. Nice work.", keep: (s: Status) => s === "overdue" },
+  refresh: { label: "Refreshers due", empty: "No refreshers are due right now.", keep: (s: Status) => s === "refresh" },
+  done: { label: "Done", empty: "Nothing finished yet.", keep: (s: Status) => s === "done" },
+} as const;
+type Filter = keyof typeof FILTERS;
+
+const KIND_TAG = { sop: null, policy: "POLICY", handbook: "HANDBOOK" } as const;
+
+// My SOPs: every SOP for your role, with where you are on each one. With a
+// filter (?show=open|overdue|refresh|done) it also lists any policy or
+// handbook section assigned to you, so the numbers match the dashboard tiles.
+export default async function MySops({ searchParams }: { searchParams: Promise<{ show?: string }> }) {
+  const { show: rawShow } = await searchParams;
+  const show: Filter = rawShow && rawShow in FILTERS ? (rawShow as Filter) : "all";
   const supabase = await createClient();
   const profile = await getMyProfile();
   const me = profile?.id ?? "";
@@ -23,24 +39,47 @@ export default async function MySops() {
     supabase.from("assignments").select("id, sop_id, person_id, role_id, due_date, refresh_months").returns<Assignment[]>(),
     supabase.from("refreshers").select("sop_id, person_id, revision, score, passed, completed_at").eq("person_id", me).returns<Refresher[]>(),
   ]);
-  const sopRows = sops
-    .filter((sop) => sop.kind === "sop")
+  const roleId = profile?.role?.id ?? null;
+  const allRows = sops
+    .filter((sop) => sop.kind === "sop" || isAssigned(sop.id, me, roleId, assignments ?? []))
     .map((sop) => ({
       sop,
       ...statusFor({
-        sopId: sop.id, revision: sop.revision, personId: me, roleId: profile?.role?.id ?? null,
+        sopId: sop.id, revision: sop.revision, personId: me, roleId,
         completions: completions ?? [], views: views ?? [], assignments: assignments ?? [], refreshers: refreshers ?? [],
       }),
     }))
     .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.due ?? "9").localeCompare(b.due ?? "9") || a.sop.id.localeCompare(b.sop.id));
+  // "All" is SOPs only (policies have their own page); the filters match the dashboard.
+  const inView = (f: Filter) => allRows.filter((r) => FILTERS[f].keep(r.status) && (f !== "all" || r.sop.kind === "sop"));
+  const sopRows = inView(show);
+  const countOf = (f: Filter) => inView(f).length;
 
   return (
     <AppShell profile={profile}>
       <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6 sm:py-10">
         <DashboardHeader profile={profile} active="mysops" />
+        <nav aria-label="Filter my SOPs" className="flex flex-wrap gap-2">
+          {(Object.keys(FILTERS) as Filter[]).map((f) => {
+            const on = f === show;
+            return (
+              <Link key={f} href={f === "all" ? "/sops" : `/sops?show=${f}`} aria-current={on ? "page" : undefined}
+                className={`press flex h-9 items-center gap-2 rounded-full px-3.5 text-sm font-semibold ${
+                  on ? "bg-btn text-white" : "border border-line bg-surface hover:border-accent hover:text-accent"}`}>
+                {FILTERS[f].label}
+                <span className={`rounded-full px-1.5 text-xs ${on ? "bg-white/20" : "bg-surface-2 text-muted"}`}>{countOf(f)}</span>
+              </Link>
+            );
+          })}
+        </nav>
+        {show !== "all" && sopRows.some((r) => r.sop.kind !== "sop") && (
+          <p className="-mt-2 text-[13px] text-muted">Includes policies and handbook sections assigned to you.</p>
+        )}
         <section className="flex flex-col gap-3">
           {sopRows.length === 0 ? (
-            <p className="rounded-lg bg-surface p-4 text-sm text-muted border border-line">No SOPs for your role yet.</p>
+            <p className={`rounded-lg p-4 text-sm ${show === "all" ? "border border-line bg-surface text-muted" : "bg-ok-bg font-semibold text-ok"}`}>
+              {FILTERS[show].empty}
+            </p>
           ) : (
             <ul className="stagger flex flex-col divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-surface shadow-[var(--shadow)]">
               {sopRows.map(({ sop, status, date, due, nextRefresh }) => (
@@ -49,6 +88,7 @@ export default async function MySops() {
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="flex items-center gap-2 font-mono text-[11px] tracking-wide text-accent">
                         {sop.id}
+                        {KIND_TAG[sop.kind] && <span className="rounded bg-surface-2 px-1.5 py-0.5 text-muted">{KIND_TAG[sop.kind]}</span>}
                         {sop.status === "draft" && <span className="rounded bg-caution-bg px-1.5 py-0.5 text-caution">DRAFT</span>}
                       </span>
                       <span className="font-semibold">{sop.title}</span>
