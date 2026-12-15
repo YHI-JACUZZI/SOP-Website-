@@ -209,6 +209,12 @@ export default function FlowChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workflow, steps]);
   const [selKey, setSelKey] = useState<string | null>(null);
+  // Step whose name is being typed right on its tile (edit mode).
+  const [naming, setNaming] = useState<{ key: string; was: string } | null>(null);
+  function startNaming(key: string) {
+    const s = draft?.steps.find((x) => x.key === key);
+    if (s) setNaming({ key, was: s.label });
+  }
   const [viewAs, setViewAs] = useState<string>("all"); // admins only: preview a role
   const [zoom, setZoom] = useState<number | null>(null); // null = fit the whole chart
 
@@ -269,7 +275,8 @@ export default function FlowChart({
     if (!drag || !draft) return;
     const d = drag;
     setDrag(null);
-    if (Math.hypot(d.dx, d.dy) < 5) { pickStep(d.key); return; }
+    // A click on a step that is already picked opens its name for typing.
+    if (Math.hypot(d.dx, d.dy) < 5) { if (selKey === d.key) startNaming(d.key); else pickStep(d.key); return; }
     const p = toChart(e);
     // Snap the box's centre to the nearest half step, so a step can sit between two columns or rows.
     const half2 = (v: number) => Math.round(v * 2) / 2;
@@ -299,6 +306,7 @@ export default function FlowChart({
     if (!next) return;
     update({ ...draft, ...next });
     pickStep(key);
+    setNaming({ key, was: "New step" });
   }
   const pluses: Plus[] = [];
   if (editing && !drag && !edrag) {
@@ -336,7 +344,7 @@ export default function FlowChart({
     }
   }
 
-  function pickStep(k: string | null) { setSelKey(k); setSelEdge(null); }
+  function pickStep(k: string | null) { setSelKey(k); setSelEdge(null); if (k !== naming?.key) setNaming(null); }
   function pickEdge(i: number) { setSelEdge(i); setSelKey(null); }
 
   // ----- Reshaping an arrow -----
@@ -512,7 +520,12 @@ export default function FlowChart({
                   onClick={() => { if (!editing) setSelKey(s.key); }}
                   onPointerDown={(e) => onStepDown(e, s.key)} onPointerMove={onStepMove} onPointerUp={onStepUp}
                   transform={drag?.key === s.key ? `translate(${drag.dx},${drag.dy})` : undefined}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelKey(s.key); } }}
+                  onDoubleClick={() => { if (editing) { pickStep(s.key); startNaming(s.key); } }}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" && e.key !== " " && e.key !== "F2") return;
+                    e.preventDefault();
+                    if (editing && (selKey === s.key || e.key === "F2")) { pickStep(s.key); startNaming(s.key); } else setSelKey(s.key);
+                  }}
                   className={`${editing ? (drag?.key === s.key ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"} outline-none transition-opacity focus-visible:[&>.shape]:stroke-[3] ${editing ? "touch-none" : ""}`}
                   style={{ opacity: mine(s) ? 1 : 0.22 }}>
                   {s.type === "decision" ? (
@@ -531,7 +544,7 @@ export default function FlowChart({
                         style={{ fill, stroke, strokeWidth: width }} />
                     </>
                   )}
-                  {lines.map((ln, i) => (
+                  {naming?.key !== s.key && lines.map((ln, i) => (
                     <text key={i} x={P.x} y={P.y + (i - (lines.length - 1) / 2) * 17 + 5} textAnchor="middle"
                       className="pointer-events-none text-[15px]" style={{ fill: "var(--foreground)" }}>
                       {ln}
@@ -544,6 +557,27 @@ export default function FlowChart({
                 </g>
               );
             })}
+            {editing && naming && geo.pos[naming.key] && (() => {
+              const P = geo.pos[naming.key], h = half(P.s);
+              // A decision's text area sits inside the diamond.
+              const w = P.s.type === "decision" ? 84 : h.w * 2 - 8, ht = P.s.type === "decision" ? 52 : h.h * 2 - 6;
+              const setLabel = (label: string) => update({ ...draft, steps: draft.steps.map((x) => (x.key === naming.key ? { ...x, label } : x)) });
+              return (
+                <foreignObject x={P.x - w / 2} y={P.y - ht / 2} width={w} height={ht}>
+                  <textarea aria-label="Step name" autoFocus value={P.s.label}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onChange={(e) => setLabel(e.target.value.replace(/\n/g, " "))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); setNaming(null); }
+                      if (e.key === "Escape") { e.preventDefault(); setLabel(naming.was); setNaming(null); }
+                    }}
+                    onBlur={() => setNaming(null)}
+                    className="h-full w-full resize-none rounded-md border-0 bg-transparent p-1 text-center text-[15px] leading-[17px] outline-2 outline-accent"
+                    style={{ color: "var(--foreground)", outlineStyle: "solid" }} />
+                </foreignObject>
+              );
+            })()}
             {pluses.map((p) => (
               <g key={p.id} role="button" tabIndex={0} aria-label={p.title} className="group cursor-pointer outline-none"
                 onPointerDown={(e) => e.stopPropagation()}
