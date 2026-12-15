@@ -13,10 +13,10 @@ export default async function MapPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; notice?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; edit?: string }>;
 }) {
   const { id } = await params;
-  const { error, notice } = await searchParams;
+  const { error, notice, edit } = await searchParams;
   const supabase = await createClient();
   const [profile, chart, charts, { data: sops }, { data: roles }, { data: departments }, productLines] = await Promise.all([
     getMyProfile(),
@@ -77,6 +77,7 @@ export default async function MapPage({
           departments={departments ?? []}
           isAdmin={isAdmin}
           productLines={productLines}
+          autoEdit={edit === "1"}
         />
       </main>
     </AppShell>

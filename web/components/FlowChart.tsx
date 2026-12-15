@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import ChartEditPanel, { blankStep, clean, newKey, type Draft, type Version } from "@/components/ChartEditPanel";
 import { insertAfter, insertBefore, insertOnArrow } from "@/lib/process-map/insertStep";
 import { anchor, customRoute, nearestSide, SIDES, type Box } from "@/lib/process-map/edgePath";
+import { createStepChart } from "@/app/map/actions";
 import { createClient } from "@/lib/supabase/client";
 import type { Edge, Step, Workflow } from "@/lib/workflows";
 
@@ -107,7 +108,7 @@ function withJumps(routes: { pts: Pt[] }[]) {
 }
 
 export default function FlowChart({
-  workflow, steps, sops, readableCharts, charts, viewer, roles, departments, isAdmin, productLines = [],
+  workflow, steps, sops, readableCharts, charts, viewer, roles, departments, isAdmin, productLines = [], autoEdit = false,
 }: {
   workflow: Workflow;
   steps: Step[];
@@ -119,6 +120,7 @@ export default function FlowChart({
   departments: Department[];
   isAdmin: boolean;
   productLines?: { key: string; name: string }[];
+  autoEdit?: boolean; // open straight into edit mode (a chart just made from a step)
 }) {
   const router = useRouter();
   // Edit mode (admins): changes go into a draft until "Save for everyone".
@@ -171,10 +173,11 @@ export default function FlowChart({
     setSelEdge(null);
   }
 
-  async function save() {
-    if (!draft) return;
+  async function save(d: Draft | null = draft): Promise<boolean> {
+    const draft = d;
+    if (!draft) return false;
     const keys = new Set(draft.steps.map((s) => s.key));
-    if (draft.steps.some((s) => !s.label.trim())) { setMessage({ ok: false, text: "Every step needs a name." }); return; }
+    if (draft.steps.some((s) => !s.label.trim())) { setMessage({ ok: false, text: "Every step needs a name." }); return false; }
     setSaving(true);
     const { error } = await createClient().rpc("save_workflow", {
       w: workflow.id,
@@ -186,11 +189,36 @@ export default function FlowChart({
       })),
     });
     setSaving(false);
-    if (error) { setMessage({ ok: false, text: `Didn't save: ${error.message}` }); return; }
+    if (error) { setMessage({ ok: false, text: `Didn't save: ${error.message}` }); return false; }
     setDirty(false);
     setMessage({ ok: true, text: "Saved. Everyone now sees this version." });
     router.refresh();
     void loadVersions();
+    return true;
+  }
+
+  // One click on the chart: make a detailed chart for a step, link it, save, and open it ready to edit.
+  const [making, setMaking] = useState<string | null>(null);
+  async function makeSubChart(key: string) {
+    if (!draft || making) return;
+    const s = draft.steps.find((x) => x.key === key);
+    const lane = draft.lanes.find((l) => l.key === s?.lane) ?? draft.lanes[0];
+    if (!s || !lane) return;
+    if (dirty && !window.confirm("This saves your changes to this chart for everyone, then opens the new detailed chart. Go ahead?")) return;
+    setMaking(key);
+    setMessage(null);
+    const res = await createStepChart({ parentId: workflow.id, name: s.label, lane });
+    if ("error" in res) { setMaking(null); setMessage({ ok: false, text: res.error }); return; }
+    const next = { ...draft, steps: draft.steps.map((x) => (x.key === key ? { ...x, drill_id: res.id } : x)) };
+    setDraft(next);
+    const ok = await save(next);
+    setMaking(null);
+    if (ok) { setDraft(null); router.push(`/map/${res.id}?edit=1`); }
+  }
+  function openSubChart(id: string) {
+    if (dirty && !window.confirm("Leave without saving your changes to this chart?")) return;
+    setDraft(null);
+    router.push(`/map/${id}`);
   }
 
   async function restore(id: number) {
@@ -202,6 +230,11 @@ export default function FlowChart({
     setSelKey(null);
     router.refresh();
   }
+
+  useEffect(() => {
+    if (autoEdit && isAdmin) startEditing();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // After a save or restore, pick up the fresh chart from the server.
   useEffect(() => {
@@ -334,6 +367,8 @@ export default function FlowChart({
         if (len > best.len) best = { len, x: (P[0] + Q[0]) / 2, y: (P[1] + Q[1]) / 2 };
       });
       if (pluses.some((p) => Math.hypot(p.x - best.x, p.y - best.y) < 18)) continue;
+      const SP = selKey ? geo.pos[selKey] : undefined; // keep clear of the "Detailed chart" button
+      if (SP && Math.abs(best.x - SP.x) < 75 && Math.abs(best.y - (SP.y - half(SP.s).h - 14)) < 20) continue;
       const e = draft.edges[r.ei];
       const a = draft.steps.find((s) => s.key === e.from), b = draft.steps.find((s) => s.key === e.to);
       pluses.push({
@@ -578,6 +613,26 @@ export default function FlowChart({
                 </foreignObject>
               );
             })()}
+            {editing && !drag && !edrag && !naming && sel && sel.type !== "terminal" && geo.pos[sel.key] && (() => {
+              const P = geo.pos[sel.key], h = half(sel);
+              const has = !!sel.drill_id;
+              const text = making === sel.key ? "Making…" : has ? "Open detailed chart →" : "+ Detailed chart";
+              const w = text.length * 7 + 20, y = P.y - h.h - 14;
+              const run = () => (has ? openSubChart(sel.drill_id!) : makeSubChart(sel.key));
+              return (
+                <g role="button" tabIndex={0} className="group cursor-pointer outline-none"
+                  aria-label={has ? `Open the detailed chart for "${sel.label}"` : `Make a detailed chart for "${sel.label}"`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => { e.stopPropagation(); handledAt.current = Date.now(); run(); }}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); run(); } }}>
+                  <title>{has ? "Open this step's detailed chart" : "Make a detailed chart for this step and open it"}</title>
+                  <rect x={P.x - w / 2} y={y - 11} width={w} height={22} rx={11}
+                    className="transition-[filter] group-hover:brightness-110 group-focus-visible:[stroke-width:3]"
+                    style={{ fill: "var(--accent)", stroke: "var(--accent)", strokeWidth: 1 }} />
+                  <text x={P.x} y={y + 4.5} textAnchor="middle" className="pointer-events-none text-[12.5px] font-semibold" style={{ fill: "#fff" }}>{text}</text>
+                </g>
+              );
+            })()}
             {pluses.map((p) => (
               <g key={p.id} role="button" tabIndex={0} aria-label={p.title} className="group cursor-pointer outline-none"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -667,7 +722,7 @@ export default function FlowChart({
           <ChartEditPanel draft={draft} setDraft={update} selKey={selKey} setSelKey={pickStep}
             selEdge={selEdge !== null && draft.edges[selEdge] ? selEdge : null} setSelEdge={(i) => (i === null ? setSelEdge(null) : pickEdge(i))}
             sopIds={sops.map((x) => x.id)} charts={charts} chartId={workflow.id} roles={roles} departments={departments}
-            dirty={dirty} saving={saving} message={message} onSave={save} onCancel={stopEditing}
+            dirty={dirty} saving={saving} message={message} onSave={() => void save()} onCancel={stopEditing}
             versions={versions} onRestore={restore} productLines={productLines} />
         ) : !sel ? (
           <>
