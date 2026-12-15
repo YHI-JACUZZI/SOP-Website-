@@ -4,7 +4,8 @@ import ImportForm from "@/components/ImportForm";
 import { createClient } from "@/lib/supabase/server";
 import { getMyProfile } from "@/lib/profile";
 
-export default async function ImportPage() {
+export default async function ImportPage({ searchParams }: { searchParams: Promise<{ kind?: string }> }) {
+  const { kind } = await searchParams;
   const me = await getMyProfile();
   if (!me?.role?.is_admin) redirect("/");
 
@@ -29,6 +30,7 @@ export default async function ImportPage() {
           </p>
         </div>
         <ImportForm
+          initialKind={kind === "policy" || kind === "handbook" ? kind : "sop"}
           sops={sops ?? []}
           roles={roles ?? []}
           departments={departments ?? []}
