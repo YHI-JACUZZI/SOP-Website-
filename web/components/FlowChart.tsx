@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ChartEditPanel, { blankStep, clean, newKey, type Draft, type Version } from "@/components/ChartEditPanel";
+import { isArrowKey, stepByArrowKey } from "@/lib/process-map/arrowKeys";
 import { insertAfter, insertBefore, insertOnArrow } from "@/lib/process-map/insertStep";
-import { anchor, customRoute, nearestSide, SIDES, type Box } from "@/lib/process-map/edgePath";
+import { anchor, customRoute, nearestSide, SIDES, type Box, type Side } from "@/lib/process-map/edgePath";
 import { createStepChart } from "@/app/map/actions";
 import { createClient } from "@/lib/supabase/client";
 import type { Edge, Step, Workflow } from "@/lib/workflows";
@@ -282,6 +283,28 @@ export default function FlowChart({
     return { laneY, W, H, pos, routes, paths: withJumps(routes) };
   }, [wf, st, editing]);
 
+  // Viewing: the arrow keys walk the chart along its arrows (Left also goes back).
+  const svgWrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (editing || !selKey) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !isArrowKey(e.key)) return;
+      e.preventDefault();
+      const arrows = geo.routes.map((r) => ({ from: wf.edges[r.ei].from, to: wf.edges[r.ei].to, pts: r.pts }));
+      const k = stepByArrowKey(selKey, e.key, arrows);
+      if (!k) return;
+      setSelKey(k);
+      // Keep the step in view and give it keyboard focus.
+      const node = svgWrap.current?.querySelector<SVGGElement>(`[data-step="${CSS.escape(k)}"]`);
+      node?.focus({ preventScroll: true });
+      node?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editing, selKey, geo, wf]);
+
   // Pointer position in chart units.
   function toChart(e: { clientX: number; clientY: number }) {
     const m = svgRef.current?.getScreenCTM();
@@ -342,6 +365,11 @@ export default function FlowChart({
     setNaming({ key, was: "New step" });
   }
   const pluses: Plus[] = [];
+  // Connection dots on the picked step: drag one onto another step to draw a new arrow.
+  const dots: [number, number, Side][] = [];
+  if (editing && !drag && !edrag && !naming && selKey && geo.pos[selKey]) {
+    for (const sd of SIDES) { const [x, y] = anchor(boxOf(geo.pos[selKey]), sd); dots.push([x, y, sd]); }
+  }
   if (editing && !drag && !edrag) {
     const incoming = new Set(draft.edges.map((e) => e.to));
     const sideBtn = (s: Step, where: "before" | "after") => {
@@ -355,8 +383,8 @@ export default function FlowChart({
       });
     };
     for (const s of draft.steps) {
-      if (s.key === selKey) { sideBtn(s, "before"); sideBtn(s, "after"); }
-      else if (!incoming.has(s.key)) sideBtn(s, "before"); // the front of the chart
+      // The front of the chart. A picked step shows its connection dots instead.
+      if (s.key !== selKey && !incoming.has(s.key)) sideBtn(s, "before");
     }
     for (const r of geo.routes) {
       if (r.ei === selEdge) continue; // that arrow shows its reshaping handles instead
@@ -367,8 +395,9 @@ export default function FlowChart({
         if (len > best.len) best = { len, x: (P[0] + Q[0]) / 2, y: (P[1] + Q[1]) / 2 };
       });
       if (pluses.some((p) => Math.hypot(p.x - best.x, p.y - best.y) < 18)) continue;
+      if (dots.some(([x, y]) => Math.hypot(x - best.x, y - best.y) < 20)) continue; // keep clear of the connection dots
       const SP = selKey ? geo.pos[selKey] : undefined; // keep clear of the "Detailed chart" button
-      if (SP && Math.abs(best.x - SP.x) < 75 && Math.abs(best.y - (SP.y - half(SP.s).h - 14)) < 20) continue;
+      if (SP && Math.abs(best.x - SP.x) < 75 && Math.abs(best.y - (SP.y - half(SP.s).h - 20)) < 20) continue;
       const e = draft.edges[r.ei];
       const a = draft.steps.find((s) => s.key === e.from), b = draft.steps.find((s) => s.key === e.to);
       pluses.push({
@@ -453,6 +482,76 @@ export default function FlowChart({
     setEdrag({ ...edrag, moved: true, edge: { ...orig, route: undefined, exit: undefined, [end]: key, [sideKey]: side, via: same ? orig.via : undefined } });
   }
 
+  // ----- Drawing a new arrow from a connection dot -----
+  const [link, setLink] = useState<{ from: string; side: Side; x: number; y: number } | null>(null);
+  const stepAt = (p: { x: number; y: number }, not: string) =>
+    draft?.steps.find((s) => {
+      const P = geo.pos[s.key];
+      if (!P || s.key === not) return false;
+      const b = boxOf(P);
+      return Math.abs(p.x - b.x) <= b.hw + 8 && Math.abs(p.y - b.y) <= b.hh + 8;
+    }) ?? null;
+  function onDotDown(ev: ReactPointerEvent<SVGElement>, side: Side) {
+    if (!draft || !selKey) return;
+    ev.stopPropagation();
+    ev.preventDefault();
+    handledAt.current = Date.now();
+    svgRef.current?.setPointerCapture(ev.pointerId);
+    const p = toChart(ev);
+    setLink({ from: selKey, side, x: p.x, y: p.y });
+  }
+  function onLinkMove(ev: ReactPointerEvent<SVGSVGElement>) {
+    if (!link) return;
+    const p = toChart(ev);
+    setLink({ ...link, x: p.x, y: p.y });
+  }
+  function onLinkUp() {
+    if (!link || !draft) return;
+    const l = link;
+    setLink(null);
+    handledAt.current = Date.now();
+    const target = stepAt(l, l.from);
+    if (target) {
+      // Dropped on a step: a new arrow to the side it was dropped nearest.
+      if (draft.edges.some((e) => e.from === l.from && e.to === target.key)) { setMessage({ ok: false, text: "Those two steps already have an arrow between them." }); return; }
+      const edge: Edge = { from: l.from, to: target.key, fromSide: l.side, toSide: nearestSide(boxOf(geo.pos[target.key]), l) };
+      update({ ...draft, edges: [...draft.edges, edge] });
+      pickEdge(draft.edges.length);
+      return;
+    }
+    // Dropped on empty space: a new step there, joined by the arrow.
+    const [ax, ay] = anchor(boxOf(geo.pos[l.from]), l.side);
+    if (Math.hypot(l.x - ax, l.y - ay) < 40) return;
+    const half2 = (v: number) => Math.round(v * 2) / 2;
+    const col = Math.max(0, half2((l.x - HEAD) / COLW - 0.5));
+    let lane = wf.lanes[wf.lanes.length - 1], row = 0;
+    for (const ln of wf.lanes) {
+      const ly = geo.laneY[ln.key];
+      if (l.y < ly.y + ly.rows * ROWH || ln === lane) { lane = ln; row = Math.max(0, Math.min(ly.rows - 1, half2((l.y - ly.y - 12) / ROWH - 0.5))); break; }
+    }
+    const key = newKey();
+    update({ ...draft, steps: [...draft.steps, blankStep(key, lane.key, col, row)], edges: [...draft.edges, { from: l.from, to: key, fromSide: l.side }] });
+    pickStep(key);
+    setNaming({ key, was: "New step" });
+  }
+
+  function deleteEdge(i: number) {
+    if (!draft || !draft.edges[i]) return;
+    update({ ...draft, edges: draft.edges.filter((_, j) => j !== i) });
+    setSelEdge(null);
+  }
+  // Delete or Backspace removes the picked arrow.
+  useEffect(() => {
+    if (!editing || selEdge === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteEdge(selEdge); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   function onHandleUp() {
     if (!edrag || !draft) return;
     const d = edrag;
@@ -500,8 +599,8 @@ export default function FlowChart({
           </div>
         </div>
 
-        <div className="overflow-auto rounded-xl bg-surface border border-line">
-          <svg ref={svgRef} onPointerMove={edrag ? onHandleMove : undefined} onPointerUp={edrag ? onHandleUp : undefined}
+        <div ref={svgWrap} className="overflow-auto rounded-xl bg-surface border border-line">
+          <svg ref={svgRef} onPointerMove={edrag ? onHandleMove : link ? onLinkMove : undefined} onPointerUp={edrag ? onHandleUp : link ? onLinkUp : undefined}
             onClick={(e) => { if (Date.now() - handledAt.current < 400) return; if (editing && e.target === e.currentTarget) pickStep(null); }} viewBox={`0 0 ${geo.W} ${geo.H}`} width={zoom === null ? "100%" : geo.W * zoom} height={zoom === null ? undefined : geo.H * zoom} role="img"
             aria-label={`${workflow.name} flowchart`} className={`block ${editing ? "select-none" : ""}`}>
             <defs>
@@ -551,7 +650,7 @@ export default function FlowChart({
               const lines = wrap(s.label, s.type === "decision" ? 10 : 15);
               const tw = half(s).w;
               return (
-                <g key={s.key} tabIndex={0} role="button" aria-label={`${s.label}, ${laneOf(s.lane).label}`}
+                <g key={s.key} data-step={s.key} tabIndex={0} role="button" aria-label={`${s.label}, ${laneOf(s.lane).label}`}
                   onClick={() => { if (!editing) setSelKey(s.key); }}
                   onPointerDown={(e) => onStepDown(e, s.key)} onPointerMove={onStepMove} onPointerUp={onStepUp}
                   transform={drag?.key === s.key ? `translate(${drag.dx},${drag.dy})` : undefined}
@@ -617,7 +716,7 @@ export default function FlowChart({
               const P = geo.pos[sel.key], h = half(sel);
               const has = !!sel.drill_id;
               const text = making === sel.key ? "Making…" : has ? "Open detailed chart →" : "+ Detailed chart";
-              const w = text.length * 7 + 20, y = P.y - h.h - 14;
+              const w = text.length * 7 + 20, y = P.y - h.h - 20;
               const run = () => (has ? openSubChart(sel.drill_id!) : makeSubChart(sel.key));
               return (
                 <g role="button" tabIndex={0} className="group cursor-pointer outline-none"
@@ -633,6 +732,26 @@ export default function FlowChart({
                 </g>
               );
             })()}
+            {link && (() => {
+              const [ax, ay] = anchor(boxOf(geo.pos[link.from]), link.side);
+              const t = stepAt(link, link.from);
+              const tb = t ? boxOf(geo.pos[t.key]) : null;
+              const [bx, by] = tb ? anchor(tb, nearestSide(tb, link)) : [link.x, link.y];
+              return (
+                <g className="pointer-events-none">
+                  {tb && <rect x={tb.x - tb.hw - 4} y={tb.y - tb.hh - 4} width={tb.hw * 2 + 8} height={tb.hh * 2 + 8} rx={8}
+                    style={{ fill: "none", stroke: "var(--accent)", strokeWidth: 2, strokeDasharray: "4 3" }} />}
+                  <line x1={ax} y1={ay} x2={bx} y2={by} markerEnd="url(#arr-sel)" style={{ stroke: "var(--accent)", strokeWidth: 2, strokeDasharray: "6 4" }} />
+                </g>
+              );
+            })()}
+            {!link && dots.map(([x, y, sd]) => (
+              <circle key={sd} cx={x} cy={y} r={5.5} className="cursor-crosshair touch-none"
+                onPointerDown={(e) => onDotDown(e, sd)}
+                style={{ fill: "var(--accent)", stroke: "var(--surface)", strokeWidth: 2 }}>
+                <title>Drag onto another step to draw an arrow (or onto empty space to make a new step)</title>
+              </circle>
+            ))}
             {pluses.map((p) => (
               <g key={p.id} role="button" tabIndex={0} aria-label={p.title} className="group cursor-pointer outline-none"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -653,6 +772,30 @@ export default function FlowChart({
               const pts = r.pts, n = pts.length;
               return (
                 <g aria-label="Arrow handles">
+                  {!edrag && (() => {
+                    // Trash can beside the middle of the arrow's longest straight part.
+                    let b = { len: -1, x: 0, y: 0, vert: false };
+                    pts.slice(1).forEach((Q, k) => {
+                      const P = pts[k], len = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
+                      if (len > b.len) b = { len, x: (P[0] + Q[0]) / 2, y: (P[1] + Q[1]) / 2, vert: Math.abs(P[0] - Q[0]) < 0.5 };
+                    });
+                    const x = b.x + (b.vert ? 22 : 0), y = b.y - (b.vert ? 0 : 22);
+                    const del = () => deleteEdge(selEdge);
+                    return (
+                      <g role="button" tabIndex={0} aria-label="Delete this arrow" className="group cursor-pointer outline-none"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => { e.stopPropagation(); handledAt.current = Date.now(); del(); }}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); del(); } }}>
+                        <title>Delete this arrow</title>
+                        <circle cx={x} cy={y} r={13} className="group-hover:[fill:var(--danger)] group-focus-visible:[stroke-width:3]"
+                          style={{ fill: "var(--surface)", stroke: "var(--danger)", strokeWidth: 1.5 }} />
+                        {/* trash can */}
+                        <path d={`M${x - 5.5},${y - 4} H${x + 5.5} M${x - 2},${y - 4} V${y - 6} H${x + 2} V${y - 4} M${x - 4.5},${y - 4} L${x - 3.7},${y + 6} H${x + 3.7} L${x + 4.5},${y - 4} M${x - 1.3},${y - 1.5} V${y + 3.5} M${x + 1.3},${y - 1.5} V${y + 3.5}`}
+                          className="pointer-events-none group-hover:[stroke:#fff]"
+                          style={{ fill: "none", stroke: "var(--danger)", strokeWidth: 1.4, strokeLinecap: "round", strokeLinejoin: "round" }} />
+                      </g>
+                    );
+                  })()}
                   {edrag && edrag.kind !== "via" && (() => {
                     // The 4 connection points of the step the dragged end is on.
                     const end = edrag.kind === "from" ? "from" : "to";
@@ -727,7 +870,7 @@ export default function FlowChart({
         ) : !sel ? (
           <>
             <p className="text-sm text-muted">
-              Click any step to see who owns it and open its SOP.
+              Click any step to see who owns it and open its SOP. Then use the arrow keys to follow the arrows (Left also goes back).
               {who && " Your steps are in full colour; the rest are faded."}
             </p>
             <dl className="grid grid-cols-[1fr_auto] gap-y-1 text-sm">

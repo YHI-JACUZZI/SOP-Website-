@@ -4,6 +4,7 @@
 // every animation frame; the React page around it only shows the step drawer.
 
 import { customRoute, type Shaped } from "./edgePath";
+import { stepByArrowKey } from "./arrowKeys";
 
 export type EdgeIn = { from: string; to: string; label?: string } & Shaped;
 
@@ -88,7 +89,7 @@ export type MapApi = {
 };
 
 type Lane = { label: string; color: string; rows: [number, number] };
-type Edge = { a: string; b: string; label?: string; g: SVGGElement; line: SVGPathElement; ah: SVGPathElement; len: number; col: number; _t: number };
+type Edge = { a: string; b: string; pts: [number, number][]; label?: string; g: SVGGElement; line: SVGPathElement; ah: SVGPathElement; len: number; col: number; _t: number };
 type Kids = { K: Flow; ks: number; kx: number; ky: number; kg: SVGGElement };
 type Base = { label: string; sop: string | null; desc: string | null; done: boolean };
 
@@ -309,7 +310,7 @@ export function createMap(stage: HTMLElement, svg: SVGSVGElement, input: MapInpu
       el("rect", { x: cx - lw / 2, y: cy - lh / 2, width: lw, height: lh, rx: lh / 2 }, lg);
       tx({ x: cx, y: cy + fs * 0.36, "text-anchor": "middle", "font-size": fs }, lg, e.label);
     }
-    return { a: e.from, b: e.to, label: e.label, g, line, ah, len, col: Math.min(A.col, B.col), _t: -1 };
+    return { a: e.from, b: e.to, pts, label: e.label, g, line, ah, len, col: Math.min(A.col, B.col), _t: -1 };
   }
   function badge(parent: Element, right: number, bottom: number, label: string, fs: number) {
     const g = el("g", { class: "badge" }, parent), bw = label.length * fs * 0.62 + fs * 2.6, bh = fs * 1.9;
@@ -699,19 +700,12 @@ export function createMap(stage: HTMLElement, svg: SVGSVGElement, input: MapInpu
     else if (e.key === "+" || e.key === "=") zoomBy(1.7);
     else if (e.key === "-" || e.key === "_") zoomBy(1 / 1.7);
     else if (sel && DIRS[e.key]) {
-      // Move to the connected step that lies in the arrow's direction (so Down takes the branch below a yes/no).
+      // Follow the arrows as drawn (Down takes an arrow leaving downward; Left also goes back).
       e.preventDefault();
-      const cur = sel, F = cur.flow, [dx, dy] = DIRS[e.key];
-      const near: [Node, number][] = [
-        ...F.edges.filter((x) => x.from === cur.id).map((x) => [F.byId[x.to], 1] as [Node, number]),
-        ...F.edges.filter((x) => x.to === cur.id).map((x) => [F.byId[x.from], -1] as [Node, number]),
-      ].filter(([m]) => !m.off);
-      let best: Node | null = null, bestScore = 0.3;
-      near.forEach(([m, fwd]) => {
-        const vx = m.x - cur.x, vy = m.y - cur.y, d = Math.hypot(vx, vy) || 1, sc = (vx * dx + vy * dy) / d + (fwd > 0 ? 0.05 : 0);
-        if (sc > bestScore) { bestScore = sc; best = m; }
-      });
-      if (!best) { const fwd = dx + dy > 0; const x = near.find(([, f]) => f > 0 === fwd); if (x) best = x[0]; }
+      const cur = sel, F = cur.flow;
+      const arrows = F.edgeEls.filter((x) => !F.byId[x.a].off && !F.byId[x.b].off).map((x) => ({ from: x.a, to: x.b, pts: x.pts }));
+      const k = stepByArrowKey(cur.id, e.key, arrows);
+      const best = k ? F.byId[k] : null;
       if (best) { select(best); flyToNode(best); }
     }
   };

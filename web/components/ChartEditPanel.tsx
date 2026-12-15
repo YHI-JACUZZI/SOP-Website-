@@ -107,7 +107,7 @@ export default function ChartEditPanel({
         )}
       </details>
       <p className="text-xs text-muted">
-        Click a + on an arrow to add a step there; the rest of the chart slides over to make room. A clicked step also gets a + on each side; click it again (or double-click it) to type its name right on the tile.
+        Click a + on an arrow to add a step there; the rest of the chart slides over to make room. Click a step, then drag one of its dots onto another step to draw an arrow (or onto empty space to make a new step). Click a picked step again (or double-click it) to type its name right on the tile.
         Drag a step to move it to another lane or column. Click a step to edit it, click an arrow to reshape it, or click empty space to edit lanes.
       </p>
     </div>
