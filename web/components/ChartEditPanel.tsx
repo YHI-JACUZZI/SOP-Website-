@@ -107,7 +107,7 @@ export default function ChartEditPanel({
         )}
       </details>
       <p className="text-xs text-muted">
-        Click a + on an arrow to add a step there; the rest of the chart slides over to make room. A clicked step also gets a + on each side.
+        Click a + on an arrow to add a step there; the rest of the chart slides over to make room. A clicked step also gets a + on each side; click it again (or double-click it) to type its name right on the tile.
         Drag a step to move it to another lane or column. Click a step to edit it, click an arrow to reshape it, or click empty space to edit lanes.
       </p>
     </div>
@@ -151,7 +151,7 @@ function StepForm({
       <label className="flex flex-col gap-1">
         <span className={label}>Name</span>
         <input key={step.key} className={input} value={step.label} onChange={(e) => setStep({ label: e.target.value })}
-          autoFocus={step.label === "New step"} onFocus={(e) => { if (e.target.value === "New step") e.target.select(); }} />
+          onFocus={(e) => { if (e.target.value === "New step") e.target.select(); }} />
       </label>
       <div className="grid grid-cols-2 gap-2">
         <label className="flex flex-col gap-1">
