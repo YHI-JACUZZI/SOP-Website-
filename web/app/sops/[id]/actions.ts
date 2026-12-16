@@ -51,6 +51,10 @@ export async function signOff(_prev: SignState, formData: FormData): Promise<Sig
   if (formData.get("agree") !== "on") return { error: "Tick the box to agree to the statement." };
 
   const supabase = await createClient();
+  // Swap an old unsigned "Mark as complete" for the signed one.
+  const { data: { user: me } } = await supabase.auth.getUser();
+  if (me) await supabase.from("completions").delete()
+    .eq("sop_id", sop.id).eq("revision", sop.revision).eq("person_id", me.id).is("signed_name", null);
   let { data, error } = await supabase
     .from("completions")
     .insert({ sop_id: sop.id, revision: sop.revision, signed_name: name, statement: signOffStatement(sop) })
