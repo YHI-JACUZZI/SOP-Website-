@@ -203,10 +203,10 @@ function buildSop(base: string, f: Fields, content = true): string {
 const label = "text-xs font-semibold uppercase tracking-wide text-muted";
 const input = "h-10 rounded-lg border border-line bg-surface px-3";
 
-const KINDS: Record<Kind, { name: string; prefix: string; idLabel: string; template: string; why: string }> = {
-  sop: { name: "SOP", prefix: "SOP-", idLabel: "SOP ID:", template: "/sop-template.html", why: "Imported from Scribe" },
-  policy: { name: "Policy", prefix: "SOP-POL-", idLabel: "Policy ID:", template: "/policy-template.html", why: "Imported from Word" },
-  handbook: { name: "Handbook section", prefix: "SOP-HBK-", idLabel: "Document ID:", template: "/policy-template.html", why: "Imported from Word" },
+const KINDS: Record<Kind, { title: string; blurb: string; name: string; prefix: string; idLabel: string; template: string; why: string }> = {
+  sop: { title: "SOP", blurb: "A step-by-step procedure: how to do a job, with numbered steps and screenshots.", name: "SOP", prefix: "SOP-", idLabel: "SOP ID:", template: "/sop-template.html", why: "Imported from Scribe" },
+  policy: { title: "Policy", blurb: "A company rule people must follow and sign off on. Shows under Policies, not with SOPs.", name: "Policy", prefix: "SOP-POL-", idLabel: "Policy ID:", template: "/policy-template.html", why: "Imported from Word" },
+  handbook: { title: "Handbook", blurb: "A section of the employee handbook: benefits, how we work. Everyone can read it.", name: "Handbook section", prefix: "SOP-HBK-", idLabel: "Document ID:", template: "/policy-template.html", why: "Imported from Word" },
 };
 
 // The next unused ID with this prefix, like SOP-POL-004.
@@ -216,8 +216,9 @@ function nextId(prefix: string, sops: SopRow[]): string {
 }
 
 export default function ImportForm({
-  sops, roles, departments, sopRoles, me,
+  sops, roles, departments, sopRoles, me, initialKind = "sop",
 }: {
+  initialKind?: Kind;
   sops: SopRow[];
   roles: Role[];
   departments: Department[];
@@ -226,15 +227,15 @@ export default function ImportForm({
 }) {
   const router = useRouter();
   const [mode, setMode] = useState<"create" | "import">("create");
-  const [kind, setKind] = useState<Kind>("sop");
+  const [kind, setKind] = useState<Kind>(initialKind);
   const [parsed, setParsed] = useState<Parsed | null>(null);
   const [wordBody, setWordBody] = useState<string | null>(null);
   const [target, setTarget] = useState(""); // existing SOP id, or "" for a new one
-  const [newId, setNewId] = useState("");
+  const [newId, setNewId] = useState(initialKind === "sop" ? "" : nextId(KINDS[initialKind].prefix, sops));
   const [title, setTitle] = useState("");
   const [deptId, setDeptId] = useState<number | "">("");
   const [roleIds, setRoleIds] = useState<number[]>([]);
-  const [everyone, setEveryone] = useState(false);
+  const [everyone, setEveryone] = useState(initialKind === "handbook");
   const [rev, setRev] = useState("00");
   const [by, setBy] = useState(me);
   const [why, setWhy] = useState("Initial release");
@@ -432,6 +433,23 @@ export default function ImportForm({
     `h-10 flex-1 rounded-md text-sm font-semibold ${on ? "bg-btn text-white" : "text-muted hover:text-ink"}`;
 
   return (
+    <div className="flex flex-col gap-6">
+    <div role="radiogroup" aria-label="What are you writing?" className="grid gap-3 sm:grid-cols-3">
+      {(["sop", "policy", "handbook"] as Kind[]).map((k) => {
+        const on = k === kind;
+        return (
+          <button key={k} type="button" role="radio" aria-checked={on} onClick={() => switchKind(k)}
+            className={`flex flex-col items-start gap-1 rounded-xl border-2 p-4 text-left transition ${
+              on ? "border-accent bg-accent/10 shadow-[var(--shadow)]" : "border-line bg-surface hover:border-accent/50"}`}>
+            <span className="flex w-full items-center justify-between">
+              <span className={`font-display text-xl font-bold ${on ? "text-accent" : ""}`}>{KINDS[k].title}</span>
+              <span aria-hidden className={`size-4 rounded-full border-2 ${on ? "border-accent bg-accent" : "border-line"}`} />
+            </span>
+            <span className="text-sm text-muted">{KINDS[k].blurb}</span>
+          </button>
+        );
+      })}
+    </div>
     <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
       <div className="flex flex-col gap-4 self-start rounded-xl border border-line bg-surface p-5">
         <div role="tablist" aria-label="Import or create" className="flex gap-1 rounded-lg bg-surface-2 p-1 ring-1 ring-line">
@@ -444,16 +462,7 @@ export default function ImportForm({
         </div>
 
         <div className="flex flex-col gap-1">
-          <label htmlFor="kind" className={label}>1. What kind of document?</label>
-          <select id="kind" className={input} value={kind} onChange={(e) => switchKind(e.target.value as Kind)}>
-            <option value="sop">SOP (step-by-step procedure)</option>
-            <option value="policy">Policy</option>
-            <option value="handbook">Employee handbook section</option>
-          </select>
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <label htmlFor="target" className={label}>2. New, or {mode === "create" ? "edit" : "replace"} one you have?</label>
+          <label htmlFor="target" className={label}>1. New, or {mode === "create" ? "edit" : "replace"} one you have?</label>
           <select id="target" className={input} value={target} onChange={(e) => chooseTarget(e.target.value)}>
             <option value="">A new {kn}</option>
             {choices.map((s) => (
@@ -477,7 +486,7 @@ export default function ImportForm({
         ) : (
           <div className="flex flex-col gap-1">
             <label htmlFor="file" className={label}>
-              {kind === "sop" ? "3. Scribe Word export (.docx)" : "3. Word file (.docx)"}
+              {kind === "sop" ? "2. Scribe Word export (.docx)" : "2. Word file (.docx)"}
             </label>
             <input id="file" type="file" accept=".docx" onChange={(e) => onFile(e.target.files?.[0])} />
             {parsed && kind === "sop" && <p className="text-sm text-muted">Found {parsed.steps.length} steps.</p>}
@@ -546,7 +555,7 @@ export default function ImportForm({
 
         <button type="button" disabled={!ready || !!busy} onClick={publish}
           className="h-11 rounded-lg bg-btn font-semibold text-white disabled:opacity-40">
-          {status === "published" ? "Publish" : "Save draft"}
+          {status === "published" ? `Publish ${kn}` : `Save ${kn} as draft`}
         </button>
         {!ready && !busy && <p className="text-sm text-muted">To save, {missing.join(", ")}.</p>}
         {busy && <p role="status" className="text-sm text-muted">{busy}</p>}
@@ -564,7 +573,7 @@ export default function ImportForm({
             frame={frame}
             shrink={shrink}
             onEdited={() => setEdited(true)}
-            note={`Click anywhere in the document to type. The title, ID, department and revision come from the boxes on the left when you save.${edited ? " (edited)" : ""}`}
+            note={`Writing a${kind === "sop" ? "n SOP" : ` ${kn}`}. Click anywhere in the document to type. The title, ID, department and revision come from the boxes on the left when you save.${edited ? " (edited)" : ""}`}
           />
         ) : (
           <div className="flex h-full min-h-[70vh] flex-col items-center justify-center gap-3 p-8 text-center text-muted">
@@ -582,6 +591,7 @@ export default function ImportForm({
           </div>
         )}
       </div>
+    </div>
     </div>
   );
 }

@@ -53,6 +53,12 @@ export default async function LibrarySection({
         <div>
           <h2 className="font-display text-2xl font-bold">{copy.title}</h2>
           <p className="text-muted">{copy.intro}</p>
+          {isAdmin && (
+            <Link href={`/admin/import?kind=${kind}`}
+              className="mt-3 inline-flex h-10 items-center rounded-[var(--radius-ctl)] bg-btn px-4 text-sm font-semibold text-white">
+              + Write a new {kind === "policy" ? "policy" : "handbook section"}
+            </Link>
+          )}
         </div>
         {searchParams.error && <p role="alert" className="rounded-lg bg-danger-bg p-3 text-sm text-danger">{searchParams.error}</p>}
         {searchParams.notice && <p role="status" className="rounded-lg bg-ok-bg p-3 text-sm text-ok">{searchParams.notice}</p>}
@@ -102,8 +108,8 @@ export default async function LibrarySection({
           <form action={fileDocument} className="flex flex-col gap-3 rounded-xl bg-surface p-5 border border-line">
             <h3 className="font-display text-lg font-bold">Admins: add a document to {copy.title}</h3>
             <p className="text-sm text-muted">
-              First bring the Word file in with <Link href="/admin/import" className="text-accent underline">Import-Create</Link> (an ID
-              like {kind === "handbook" ? "SOP-HBK-001" : "SOP-POL-001"} works well), then file it here.
+              Write or import new ones with <Link href={`/admin/import?kind=${kind}`} className="text-accent underline">Import-Create</Link>{" "}
+              (they land here on their own). Use this to move a document that was saved as an SOP.
             </p>
             <input type="hidden" name="kind" value={kind} />
             <input type="hidden" name="back" value={kind} />
