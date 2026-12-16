@@ -9,7 +9,6 @@ import { changesSince, loadDoc, revisionHistory, type RevisionRow } from "@/lib/
 import { getSop } from "@/lib/sops";
 import { createClient } from "@/lib/supabase/server";
 import { isAssigned, shortDate, statusFor, STATUS_STYLE, type Assignment, type Refresher } from "@/lib/tracking";
-import { markComplete, undoComplete } from "./actions";
 
 type MyCompletion = {
   sop_id: string; person_id: string; revision: string; completed_at: string;
@@ -44,7 +43,10 @@ export default async function SopPage({ params }: { params: Promise<{ id: string
   const lastSigned = [...C].reverse().find((c) => c.signed_name) ?? null;
   const suggested = profile?.full_name ?? "";
 
-  const needsSign = assigned && !current;
+  // Everyone signs off (not just on assigned SOPs) so every finished SOP earns
+  // a certificate. An old unsigned "Mark as complete" can be signed now too.
+  const signed = !!current?.signed_name;
+  const needsSign = !!profile && !signed;
   const needsRefresh = st.status === "refresh";
   let changes: RevisionRow[] = [];
   if ((needsSign && lastSigned) || needsRefresh) {
@@ -66,39 +68,24 @@ export default async function SopPage({ params }: { params: Promise<{ id: string
           </div>
           <h1 className="font-display text-2xl font-bold">{sop.title}</h1>
         </div>
-        {profile && (assigned ? (
-          needsSign || needsRefresh ? (
-            <a href="#sign-off" className="flex h-11 items-center rounded-lg bg-btn px-5 font-semibold text-white">
-              {needsRefresh ? "Take refresher ↓" : "Sign off ↓"}
-            </a>
-          ) : (
-            <span className="rounded-lg px-3 py-2 text-sm font-semibold" style={{ background: STATUS_STYLE.done.bg, color: STATUS_STYLE.done.fg }}>
-              ✓ Signed {current && shortDate(current.completed_at)}
-            </span>
-          )
-        ) : current ? (
-          <form action={undoComplete} className="flex items-center gap-3">
-            <input type="hidden" name="id" value={sop.id} />
-            <span className="rounded-lg bg-ok-bg px-3 py-2 text-sm font-semibold text-ok">
-              ✓ Completed {shortDate(current.completed_at)}
-            </span>
-            {!current.signed_name && <button type="submit" className="text-sm text-muted underline">Undo</button>}
-          </form>
+        {profile && (needsSign || needsRefresh ? (
+          <a href="#sign-off" className="flex h-11 items-center rounded-lg bg-btn px-5 font-semibold text-white">
+            {needsRefresh ? "Take refresher ↓" : "Sign off ↓"}
+          </a>
         ) : (
-          <form action={markComplete}>
-            <input type="hidden" name="id" value={sop.id} />
-            <button type="submit" className="h-11 rounded-lg bg-btn px-5 font-semibold text-white">Mark as complete</button>
-          </form>
+          <span className="rounded-lg px-3 py-2 text-sm font-semibold" style={{ background: STATUS_STYLE.done.bg, color: STATUS_STYLE.done.fg }}>
+            ✓ Signed {current && shortDate(current.completed_at)}
+          </span>
         ))}
       </div>
       <iframe
         title={sop.title}
         src={`/sops/${sop.id}/doc`}
         sandbox=""
-        className={`w-full border-y border-line bg-white ${assigned || canEditQuiz ? "h-[75vh] min-h-[480px]" : "flex-1 min-h-[80vh]"}`}
+        className={`w-full border-y border-line bg-white ${profile || canEditQuiz ? "h-[75vh] min-h-[480px]" : "flex-1 min-h-[80vh]"}`}
       />
 
-      {(assigned || canEditQuiz) && (
+      {(profile || canEditQuiz) && (
         <section id="sign-off" className="mx-auto flex w-full max-w-3xl scroll-mt-4 flex-col gap-5 px-6 py-10">
           {needsRefresh ? (
             <>
@@ -116,13 +103,15 @@ export default async function SopPage({ params }: { params: Promise<{ id: string
               <div>
                 <h2 className="font-display text-2xl font-bold">Sign off</h2>
                 <p className="text-muted">
-                  This SOP is assigned to you{st.due ? `, due ${shortDate(st.due)}` : ""}. When you&apos;ve read it, sign below.
+                  {current
+                    ? `You marked this complete on ${shortDate(current.completed_at)}. Sign below to get your certificate.`
+                    : `${assigned ? `This SOP is assigned to you${st.due ? `, due ${shortDate(st.due)}` : ""}. ` : ""}When you've read it, sign below to finish it and get your certificate.`}
                 </p>
               </div>
               {lastSigned && <Changes rows={changes} lastRev={lastSigned.revision} lastDate={lastSigned.completed_at} />}
               <SignOffForm sopId={sop.id} statement={signOffStatement(sop)} suggested={suggested} />
             </>
-          ) : assigned && current ? (
+          ) : current ? (
             <div className="flex flex-col gap-3 rounded-xl bg-surface p-5 border border-line">
               <h2 className="font-display text-xl font-bold">Signed off</h2>
               {current.signed_name ? (

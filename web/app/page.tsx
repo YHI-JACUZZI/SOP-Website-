@@ -194,7 +194,7 @@ export default async function Home() {
               </div>
               {certs.length === 0 ? (
                 <p className="rounded-xl bg-surface p-4 text-sm text-muted border border-line">
-                  Sign off an assigned SOP and your certificate shows up here.
+                  Sign off an SOP and your certificate shows up here.
                 </p>
               ) : (
                 <ul className="flex flex-col divide-y divide-line rounded-[var(--radius-card)] border border-line bg-surface shadow-[var(--shadow)]">

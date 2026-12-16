@@ -29,3 +29,15 @@ export async function listMyCerts(personId: string): Promise<MyCert[]> {
     ...(passed ?? []).map((c) => ({ ...c, kind: "Refresher" as const })),
   ].sort((a, b) => b.completed_at.localeCompare(a.completed_at));
 }
+
+// Finished with the old "Mark as complete" button but never signed, so no
+// certificate yet. Signing the SOP now turns each one into a certificate.
+export async function listUnsigned(personId: string) {
+  if (!personId) return [];
+  const supabase = await createClient();
+  const { data } = await supabase.from("completions").select("sop_id, revision, completed_at, sop:sops(title, revision)")
+    .eq("person_id", personId).is("signed_name", null)
+    .returns<{ sop_id: string; revision: string; completed_at: string; sop: { title: string; revision: string } | null }[]>();
+  // Only the SOP's current revision can be signed.
+  return (data ?? []).filter((c) => c.sop && c.sop.revision === c.revision);
+}
