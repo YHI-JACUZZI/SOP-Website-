@@ -9,6 +9,7 @@ import {
 } from "@/lib/tracking";
 import { DEFAULT_REFRESH_MONTHS, REFRESH_CHOICES } from "@/lib/signoff";
 import { assignSop, removeAssignment } from "./actions";
+import AccordionToggle from "./AccordionToggle";
 
 type Dept = { id: number; name: string };
 type Role = { id: number; name: string; department_id: number | null };
@@ -139,50 +140,78 @@ export default async function TeamPage({
         {team.length === 0 ? (
           <p className="rounded-lg bg-surface p-4 text-sm text-muted border border-line">No one in {dept.name} has a login yet.</p>
         ) : (
-          <div className="overflow-x-auto rounded-xl bg-surface border border-line">
-            <table className="w-full min-w-[640px] border-collapse text-sm">
-              <thead className="border-b border-line bg-surface-2 text-left text-xs uppercase tracking-wide text-muted">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Person</th>
-                  <th className="px-4 py-3 font-semibold">Role</th>
-                  {columns.map((s) => (
-                    <th key={s.id} className="px-4 py-3 font-semibold" title={s.id}>{s.title}</th>
-                  ))}
-                  <th className="px-4 py-3 font-semibold">Last active</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map(({ p, cells, last }) => (
-                  <tr key={p.id} className="border-t border-line">
-                    <td className="px-4 py-3 font-semibold">{p.full_name || p.email}</td>
-                    <td className="px-4 py-3 text-muted">{p.role!.name}</td>
-                    {cells.map((c, i) => (
-                      <td key={columns[i].id} className="px-4 py-3">
-                        {c ? (
+          <div className="flex flex-col gap-2">
+            <AccordionToggle />
+            {shown.map(({ p, cells, last }) => {
+              const mine = cells
+                .map((c, i) => (c ? { sop: columns[i], c } : null))
+                .filter((x): x is { sop: SopRow; c: NonNullable<(typeof cells)[number]> } => x !== null);
+              const done = mine.filter((m) => m.c.status === "done").length;
+              const overdue = mine.filter((m) => m.c.status === "overdue").length;
+              const refresh = mine.filter((m) => m.c.status === "refresh").length;
+              const pct = mine.length ? Math.round((done / mine.length) * 100) : 0;
+              return (
+                <details key={p.id} className="team-person group rounded-xl border border-line bg-surface" open={overdueOnly}>
+                  <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
+                    <span aria-hidden className="text-muted transition-transform group-open:rotate-90">▸</span>
+                    <span className="min-w-[10rem] flex-1">
+                      <span className="block font-semibold">{p.full_name || p.email}</span>
+                      <span className="block text-sm text-muted">{p.role!.name}</span>
+                    </span>
+                    <span className="flex items-center gap-2 text-sm">
+                      <span className="h-2 w-24 overflow-hidden rounded-full bg-surface-2 ring-1 ring-line" aria-hidden>
+                        <span className="block h-full" style={{ width: `${pct}%`, background: "var(--ok)" }} />
+                      </span>
+                      <span className="whitespace-nowrap font-semibold">{done} of {mine.length} done</span>
+                    </span>
+                    {overdue > 0 && (
+                      <span className="whitespace-nowrap rounded-md px-2 py-1 text-[13px] font-semibold"
+                        style={{ background: STATUS_STYLE.overdue.bg, color: STATUS_STYLE.overdue.fg }}>
+                        {overdue} overdue
+                      </span>
+                    )}
+                    {refresh > 0 && (
+                      <span className="whitespace-nowrap rounded-md px-2 py-1 text-[13px] font-semibold"
+                        style={{ background: STATUS_STYLE.refresh.bg, color: STATUS_STYLE.refresh.fg }}>
+                        {refresh} refresher{refresh === 1 ? "" : "s"} due
+                      </span>
+                    )}
+                    <span className="whitespace-nowrap text-sm text-muted">Last active {last ? shortDate(last) : "never"}</span>
+                  </summary>
+                  {mine.length === 0 ? (
+                    <p className="border-t border-line px-4 py-3 text-sm text-muted">No SOPs or policies for this person yet.</p>
+                  ) : (
+                    <ul className="flex flex-col divide-y divide-line border-t border-line text-sm">
+                      {mine.map(({ sop, c }) => (
+                        <li key={sop.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 sm:pl-10">
+                          <span className="min-w-[12rem] flex-1">
+                            <span className="font-semibold">{sop.title}</span>
+                            <span className="text-muted"> · {sop.id}</span>
+                          </span>
+                          {c.score != null && (
+                            <span className="text-xs text-muted" title="Latest refresher quiz score">Quiz {c.score}%</span>
+                          )}
+                          {c.due && c.status !== "done" && (
+                            <span className="whitespace-nowrap text-xs text-muted">Due {shortDate(c.due)}</span>
+                          )}
                           <span className="inline-block whitespace-nowrap rounded-md px-2 py-1 text-[13px] font-semibold"
-                            style={{ background: STATUS_STYLE[c.status].bg, color: STATUS_STYLE[c.status].fg }}
-                            title={c.due ? `Due ${shortDate(c.due)}` : undefined}>
+                            style={{ background: STATUS_STYLE[c.status].bg, color: STATUS_STYLE[c.status].fg }}>
                             {STATUS_STYLE[c.status].text}{c.date && ` ${shortDate(c.date)}`}
                           </span>
-                        ) : null}
-                        {c?.score != null && (
-                          <span className="mt-1 block text-xs text-muted" title="Latest refresher quiz score">Quiz {c.score}%</span>
-                        )}
-                        {!c && <span className="text-muted">—</span>}
-                      </td>
-                    ))}
-                    <td className="whitespace-nowrap px-4 py-3 text-muted">{last ? shortDate(last) : "Never"}</td>
-                  </tr>
-                ))}
-                {shown.length === 0 && (
-                  <tr><td colSpan={columns.length + 3} className="px-4 py-4 text-muted">Nobody is overdue.</td></tr>
-                )}
-              </tbody>
-            </table>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </details>
+              );
+            })}
+            {shown.length === 0 && (
+              <p className="rounded-lg bg-surface p-4 text-sm text-muted border border-line">Nobody is overdue.</p>
+            )}
           </div>
         )}
         <p className="-mt-3 text-sm text-muted">
-          A dash means that SOP isn&apos;t for that person&apos;s role and hasn&apos;t been assigned to them.
+          Click a person to see their SOPs and policies. Each list only shows what&apos;s for their role or assigned to them.
         </p>
 
         <section className="grid gap-6 md:grid-cols-2">
