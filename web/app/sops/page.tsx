@@ -13,7 +13,7 @@ const ORDER = { overdue: 0, refresh: 1, reread: 2, reading: 3, todo: 4, done: 5 
 
 // The dashboard tiles open this page with one of these filters.
 const FILTERS = {
-  all: { label: "All my SOPs", empty: "No SOPs for your role yet.", keep: () => true },
+  all: { label: "All", empty: "", keep: () => true },
   open: { label: "To finish", empty: "Nothing left to finish. You're all caught up.", keep: (s: Status) => s !== "done" },
   overdue: { label: "Overdue", empty: "Nothing is overdue. Nice work.", keep: (s: Status) => s === "overdue" },
   refresh: { label: "Refreshers due", empty: "No refreshers are due right now.", keep: (s: Status) => s === "refresh" },
@@ -21,11 +21,17 @@ const FILTERS = {
 } as const;
 type Filter = keyof typeof FILTERS;
 
-const KIND_TAG = { sop: null, policy: "POLICY", handbook: "HANDBOOK" } as const;
+// One section per kind of document. "All" always shows the ones with an empty
+// note; the rest only appear when there's something in them.
+const SECTIONS = [
+  { kind: "sop", title: "SOPs", empty: "No SOPs for your role yet." },
+  { kind: "policy", title: "Policies", empty: "No policies are assigned to you right now." },
+  { kind: "handbook", title: "Employee handbook", empty: null },
+] as const;
 
-// My SOPs: every SOP for your role, with where you are on each one. With a
-// filter (?show=open|overdue|refresh|done) it also lists any policy or
-// handbook section assigned to you, so the numbers match the dashboard tiles.
+// My SOPs: every SOP for your role, plus the policies and handbook sections
+// assigned to you, each in its own section, with where you are on each one.
+// The filters (?show=open|overdue|refresh|done) match the dashboard tiles.
 export default async function MySops({ searchParams }: { searchParams: Promise<{ show?: string }> }) {
   const { show: rawShow } = await searchParams;
   const show: Filter = rawShow && rawShow in FILTERS ? (rawShow as Filter) : "all";
@@ -50,9 +56,11 @@ export default async function MySops({ searchParams }: { searchParams: Promise<{
       }),
     }))
     .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.due ?? "9").localeCompare(b.due ?? "9") || a.sop.id.localeCompare(b.sop.id));
-  // "All" is SOPs only (policies have their own page); the filters match the dashboard.
-  const inView = (f: Filter) => allRows.filter((r) => FILTERS[f].keep(r.status) && (f !== "all" || r.sop.kind === "sop"));
-  const sopRows = inView(show);
+  const inView = (f: Filter) => allRows.filter((r) => FILTERS[f].keep(r.status));
+  const shown = inView(show);
+  const sections = SECTIONS
+    .map((s) => ({ ...s, rows: shown.filter((r) => r.sop.kind === s.kind) }))
+    .filter((s) => s.rows.length > 0 || (show === "all" && s.empty));
   const countOf = (f: Filter) => inView(f).length;
 
   return (
@@ -72,44 +80,47 @@ export default async function MySops({ searchParams }: { searchParams: Promise<{
             );
           })}
         </nav>
-        {show !== "all" && sopRows.some((r) => r.sop.kind !== "sop") && (
-          <p className="-mt-2 text-[13px] text-muted">Includes policies and handbook sections assigned to you.</p>
+        {sections.length === 0 && (
+          <p className="rounded-lg bg-ok-bg p-4 text-sm font-semibold text-ok">{FILTERS[show].empty}</p>
         )}
-        <section className="flex flex-col gap-3">
-          {sopRows.length === 0 ? (
-            <p className={`rounded-lg p-4 text-sm ${show === "all" ? "border border-line bg-surface text-muted" : "bg-ok-bg font-semibold text-ok"}`}>
-              {FILTERS[show].empty}
-            </p>
-          ) : (
-            <ul className="stagger flex flex-col divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-surface shadow-[var(--shadow)]">
-              {sopRows.map(({ sop, status, date, due, nextRefresh }) => (
-                <li key={sop.id}>
-                  <Link href={`/sops/${sop.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-surface-2">
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="flex items-center gap-2 font-mono text-[11px] tracking-wide text-accent">
-                        {sop.id}
-                        {KIND_TAG[sop.kind] && <span className="rounded bg-surface-2 px-1.5 py-0.5 text-muted">{KIND_TAG[sop.kind]}</span>}
-                        {sop.status === "draft" && <span className="rounded bg-caution-bg px-1.5 py-0.5 text-caution">DRAFT</span>}
+        {sections.map((section) => (
+          <section key={section.kind} aria-labelledby={`my-${section.kind}`} className="flex flex-col gap-3">
+            <h2 id={`my-${section.kind}`} className="flex items-baseline gap-2 font-display text-lg font-bold">
+              {section.title}
+              <span className="text-sm font-semibold text-muted">{section.rows.length}</span>
+            </h2>
+            {section.rows.length === 0 ? (
+              <p className="rounded-lg border border-line bg-surface p-4 text-sm text-muted">{section.empty}</p>
+            ) : (
+              <ul className="stagger flex flex-col divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-surface shadow-[var(--shadow)]">
+                {section.rows.map(({ sop, status, date, due, nextRefresh }) => (
+                  <li key={sop.id}>
+                    <Link href={`/sops/${sop.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-surface-2">
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="flex items-center gap-2 font-mono text-[11px] tracking-wide text-accent">
+                          {sop.id}
+                          {sop.status === "draft" && <span className="rounded bg-caution-bg px-1.5 py-0.5 text-caution">DRAFT</span>}
+                        </span>
+                        <span className="font-semibold">{sop.title}</span>
+                        <span className="text-xs text-muted">
+                          Rev {sop.revision}
+                          {sop.department && ` · ${sop.department.name}`}
+                          {due && status !== "done" && ` · due ${shortDate(due)}`}
+                          {status === "done" && nextRefresh && ` · refresher ${shortDate(nextRefresh)}`}
+                        </span>
                       </span>
-                      <span className="font-semibold">{sop.title}</span>
-                      <span className="text-xs text-muted">
-                        Rev {sop.revision}
-                        {sop.department && ` · ${sop.department.name}`}
-                        {due && status !== "done" && ` · due ${shortDate(due)}`}
-                        {status === "done" && nextRefresh && ` · refresher ${shortDate(nextRefresh)}`}
+                      <span className="whitespace-nowrap rounded-md px-2 py-0.5 text-[13px] font-semibold"
+                        style={{ background: STATUS_STYLE[status].bg, color: STATUS_STYLE[status].fg }}>
+                        {STATUS_STYLE[status].text}
+                        {date && ` ${shortDate(date)}`}
                       </span>
-                    </span>
-                    <span className="whitespace-nowrap rounded-md px-2 py-0.5 text-[13px] font-semibold"
-                      style={{ background: STATUS_STYLE[status].bg, color: STATUS_STYLE[status].fg }}>
-                      {STATUS_STYLE[status].text}
-                      {date && ` ${shortDate(date)}`}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ))}
       </main>
     </AppShell>
   );
