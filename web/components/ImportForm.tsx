@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { SOP_ID_PATTERN } from "@/lib/docId";
 import { modernizeSop, sopMetaHtml } from "@/lib/sop-layout";
 import { tidyForSave } from "@/lib/sop-editor";
 import SopEditor from "@/components/SopEditor";
@@ -14,8 +15,6 @@ type Department = { id: number; name: string };
 type Step = { html: string; imgs: string[] };
 type Parsed = { title: string; desc: string; steps: Step[] };
 
-const SOP_ID = /^SOP-[A-Z]{3}-\d{3}$/;
-
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -25,7 +24,8 @@ const today = () => {
   return `${z(d.getMonth() + 1)}-${z(d.getDate())}-${String(d.getFullYear()).slice(2)}`;
 };
 
-const nextRev = (rev: string) => String(Number(rev || "0") + 1).padStart(2, "0");
+// "00" → "01". A revision that isn't a plain number is left for the admin to type.
+const nextRev = (rev: string) => (/^\d*$/.test(rev) ? String(Number(rev || "0") + 1).padStart(2, "0") : rev);
 
 // Shrink screenshots so a 30-step SOP stays a few MB.
 function shrink(src: string): Promise<string> {
@@ -128,8 +128,9 @@ type Fields = {
 // Put the Scribe content into the Yancey SOP layout: the SOP's current
 // version if it has one, otherwise the blank template. With content=false
 // only the header, details table and revision history are refreshed, so
-// edits typed into the preview are kept.
-function buildSop(base: string, f: Fields, content = true): string {
+// edits typed into the preview are kept. With newRevision=false (a small fix
+// to a published document) the revision history and dates stay as they are.
+function buildSop(base: string, f: Fields, content = true, newRevision = true): string {
   const d = new DOMParser().parseFromString(modernizeSop(base), "text/html");
   const H = (re: RegExp) => Array.from(d.querySelectorAll("h1")).find((h) => re.test(h.textContent ?? ""));
   const mk = (html: string) => {
@@ -164,9 +165,9 @@ function buildSop(base: string, f: Fields, content = true): string {
   if (owner && /^\[/.test(owner.cells[1].textContent!.trim()) && f.by) owner.cells[1].textContent = f.by;
   const po = row(/Process owner/i);
   if (po && /^\[/.test(po.cells[1].textContent!.trim())) po.cells[1].textContent = f.dept;
-  row(/Effective date/i, f.date);
+  if (newRevision) row(/Effective date/i, f.date);
   row(/Document status/i, f.status);
-  row(/Supersedes/i, f.supersedes);
+  if (newRevision) row(/Supersedes/i, f.supersedes);
 
   const hp = H(/Purpose/);
   if (content && hp && f.desc) setBody(hp, mk(`<p>${esc(f.desc)}</p>`), false);
@@ -187,7 +188,7 @@ function buildSop(base: string, f: Fields, content = true): string {
   const hr = H(/Revision History/);
   const table = hr && Array.from(d.querySelectorAll("table")).find((t) => hr.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING);
   const tb = table?.tBodies[0];
-  if (tb) {
+  if (tb && newRevision) {
     let r =
       Array.from(tb.rows).find((x) => x.cells[0]?.textContent?.trim() === f.rev) ??
       Array.from(tb.rows).find((x) => /^\[|^$/.test(x.cells[1]?.textContent?.trim() ?? ""));
@@ -216,29 +217,33 @@ function nextId(prefix: string, sops: SopRow[]): string {
 }
 
 export default function ImportForm({
-  sops, roles, departments, sopRoles, me,
+  sops, roles, departments, sopRoles, me, editId,
 }: {
   sops: SopRow[];
   roles: Role[];
   departments: Department[];
   sopRoles: { sop_id: string; role_id: number }[];
   me: string;
+  editId?: string; // edit this existing document (the /sops/[id]/edit page)
 }) {
   const router = useRouter();
+  const editing = sops.find((s) => s.id === editId) ?? null;
   const [mode, setMode] = useState<"create" | "import">("create");
-  const [kind, setKind] = useState<Kind>("sop");
+  const [kind, setKind] = useState<Kind>(editing?.kind ?? "sop");
   const [parsed, setParsed] = useState<Parsed | null>(null);
   const [wordBody, setWordBody] = useState<string | null>(null);
-  const [target, setTarget] = useState(""); // existing SOP id, or "" for a new one
-  const [newId, setNewId] = useState("");
-  const [title, setTitle] = useState("");
-  const [deptId, setDeptId] = useState<number | "">("");
-  const [roleIds, setRoleIds] = useState<number[]>([]);
-  const [everyone, setEveryone] = useState(false);
-  const [rev, setRev] = useState("00");
+  const [target, setTarget] = useState(editing?.id ?? ""); // existing SOP id, or "" for a new one
+  const [newId, setNewId] = useState(editing?.id ?? "");
+  const [title, setTitle] = useState(editing?.title ?? "");
+  const [deptId, setDeptId] = useState<number | "">(editing?.department_id ?? "");
+  const [roleIds, setRoleIds] = useState<number[]>(editing ? sopRoles.filter((r) => r.sop_id === editing.id).map((r) => r.role_id) : []);
+  const [everyone, setEveryone] = useState(editing?.for_everyone ?? false);
+  const [rev, setRev] = useState(editing?.revision ?? "00");
   const [by, setBy] = useState(me);
-  const [why, setWhy] = useState("Initial release");
-  const [status, setStatus] = useState<"published" | "draft">("draft");
+  const [why, setWhy] = useState(editing ? "Updated in the editor" : "Initial release");
+  const [status, setStatus] = useState<"published" | "draft">(editing?.status === "published" ? "published" : "draft");
+  // When editing: a small fix keeps the revision, so nobody has to sign again.
+  const [newRevision, setNewRevision] = useState(!editing);
   const [doc, setDoc] = useState("");
   const [busy, setBusy] = useState("");
   const frame = useRef<HTMLIFrameElement>(null);
@@ -250,14 +255,16 @@ export default function ImportForm({
   const kn = kind === "sop" ? "SOP" : K.name.toLowerCase();
   const choices = sops.filter((s) => (s.kind ?? "sop") === kind);
   const existing = choices.find((s) => s.id === target) ?? null;
-  const id = existing ? existing.id : newId.trim().toUpperCase();
+  const id = existing && !editing ? existing.id : newId.trim().toUpperCase();
+  const renamed = !!editing && id !== editing.id;
   const deptName = departments.find((d) => d.id === deptId)?.name ?? "";
   const roleNames = roles.filter((r) => roleIds.includes(r.id)).map((r) => r.name).join(", ");
   const hasContent = mode === "create" ? !!doc : kind === "sop" ? !!parsed : wordBody !== null;
   const missing = [
     !hasContent && (mode === "create" ? "start a document" : "upload the Word file"),
-    !SOP_ID.test(id) && `enter an ID like ${kind === "sop" ? "SOP-PRD-003" : nextId(K.prefix, sops)}`,
+    !SOP_ID_PATTERN.test(id) && `enter an ID like ${kind === "sop" ? "SOP-PRD-003" : nextId(K.prefix, sops)}`,
     !title.trim() && "add a title",
+    editing && newRevision && rev.trim() === editing.revision && "give the new revision a new number",
     deptId === "" && kind === "sop" && "choose a department",
   ].filter(Boolean) as string[];
   const ready = missing.length === 0;
@@ -279,6 +286,29 @@ export default function ImportForm({
     }
     return (await fetch(KINDS[k].template)).text();
   }
+
+  // Open the document being edited in the editor.
+  useEffect(() => {
+    if (!editing) return;
+    let here = true;
+    setBusy("Opening the document…");
+    fetch(`/sops/${editing.id}/doc`)
+      .then((res) => (res.ok ? res.text() : Promise.reject(new Error("not found"))))
+      .then((html) => { if (here) setDoc(modernizeSop(html)); })
+      .catch(() => { if (here) setMessage({ ok: false, text: "Couldn't open the document. Refresh the page to try again." }); })
+      .finally(() => { if (here) setBusy(""); });
+    return () => { here = false; };
+    // Only when the page opens: later changes to the list mustn't reload the text being typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editId]);
+
+  // Warn before closing the tab with unsaved typing.
+  useEffect(() => {
+    if (!edited) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [edited]);
 
   function resetDoc() {
     lastFile.current = null;
@@ -355,6 +385,8 @@ export default function ImportForm({
 
   async function chooseTarget(value: string) {
     if (!okToDrop()) return;
+    // Editing has its own page, where the ID can be changed too.
+    if (mode === "create" && value) { router.push(`/sops/${value}/edit`); return; }
     setTarget(value);
     const s = choices.find((x) => x.id === value) ?? null;
     if (!s) {
@@ -370,10 +402,10 @@ export default function ImportForm({
     setRoleIds(sopRoles.filter((r) => r.sop_id === s.id).map((r) => r.role_id));
     setEveryone(s.for_everyone);
     setRev(nextRev(s.revision));
-    setWhy(mode === "create" ? "Updated in the editor" : kind === "sop" ? "Updated from Scribe export" : "Updated from Word");
-    if (mode === "create") await startEditing(kind, s);
+    setStatus(s.status === "published" ? "published" : "draft");
+    setWhy(kind === "sop" ? "Updated from Scribe export" : "Updated from Word");
     // Re-read the Word file into this document's current version.
-    else if (lastFile.current) await onFile(lastFile.current, s, false);
+    if (lastFile.current) await onFile(lastFile.current, s, false);
   }
 
   // The document as it is in the editor, tidied up for saving.
@@ -394,18 +426,37 @@ export default function ImportForm({
     const oldHtml = existing ? await fetchBase(kind, existing) : "";
     const typed = editorHtml();
     if (!typed) { setBusy(""); return; }
-    const html = buildSop(typed, fields, false);
+    const html = buildSop(typed, fields, false, newRevision);
     const docs = supabase.storage.from("sop-docs");
     const asHtml = (s: string) => new Blob([s], { type: "text/html" });
 
+    let moved = false;
     try {
-      if (!existing && sops.some((s) => s.id === id)) throw new Error(`${id} is already used. Pick another ID.`);
+      if ((!existing || renamed) && sops.some((s) => s.id === id)) throw new Error(`${id} is already used. Pick another ID.`);
       if (existing && oldHtml) {
         const { error } = await docs.upload(`archive/${existing.id}-rev${existing.revision}-${Date.now()}.html`, asHtml(oldHtml));
         if (error) throw error;
       }
+      if (renamed) {
+        // Someone may have used the ID since this page was opened.
+        const { data: taken } = await supabase.from("sops").select("id").eq("id", id).maybeSingle();
+        if (taken) throw new Error(`${id} is already used. Pick another ID.`);
+      }
       const up = await docs.upload(`${id}.html`, asHtml(html), { upsert: true });
       if (up.error) throw up.error;
+
+      if (renamed) {
+        // Moves sign-offs, assignments, quizzes and chart links to the new ID in one go.
+        const { error } = await supabase.rpc("rename_document", { old_id: editing.id, new_id: id });
+        if (error) {
+          await docs.remove([`${id}.html`]);
+          throw new Error(error.code === "PGRST202"
+            ? "changing an ID needs a one-time database update first (0015_rename_document.sql). Put the old ID back to save your other changes."
+            : error.message);
+        }
+        moved = true;
+        await docs.remove([`${editing.id}.html`]);
+      }
 
       const { error: sopError } = await supabase.from("sops").upsert({
         id, title: title.trim(), revision: rev, department_id: deptId === "" ? null : deptId, status,
@@ -417,12 +468,19 @@ export default function ImportForm({
         const { error } = await supabase.from("sop_roles").insert(roleIds.map((role_id) => ({ sop_id: id, role_id })));
         if (error) throw error;
       }
-      setDoc(html);
       setEdited(false);
+      if (editing) {
+        router.push(`/sops/${id}`);
+        router.refresh();
+        return;
+      }
+      setDoc(html);
       setMessage({ ok: true, text: `${id} Rev ${rev} is ${status === "published" ? "published" : "saved as a draft"}.` });
       router.refresh();
     } catch (e) {
-      setMessage({ ok: false, text: `Didn't save: ${(e as Error).message}` });
+      setMessage({ ok: false, text: moved
+        ? `The ID is now ${id} and the text is saved, but the title and details didn't save: ${(e as Error).message}. Open ${id} and save again.`
+        : `Didn't save: ${(e as Error).message}` });
     } finally {
       setBusy("");
     }
@@ -434,54 +492,68 @@ export default function ImportForm({
   return (
     <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
       <div className="flex flex-col gap-4 self-start rounded-xl border border-line bg-surface p-5">
-        <div role="tablist" aria-label="Import or create" className="flex gap-1 rounded-lg bg-surface-2 p-1 ring-1 ring-line">
-          <button role="tab" aria-selected={mode === "create"} type="button" className={tab(mode === "create")} onClick={() => switchMode("create")}>
-            Create
-          </button>
-          <button role="tab" aria-selected={mode === "import"} type="button" className={tab(mode === "import")} onClick={() => switchMode("import")}>
-            Import Word file
-          </button>
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <label htmlFor="kind" className={label}>1. What kind of document?</label>
-          <select id="kind" className={input} value={kind} onChange={(e) => switchKind(e.target.value as Kind)}>
-            <option value="sop">SOP (step-by-step procedure)</option>
-            <option value="policy">Policy</option>
-            <option value="handbook">Employee handbook section</option>
-          </select>
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <label htmlFor="target" className={label}>2. New, or {mode === "create" ? "edit" : "replace"} one you have?</label>
-          <select id="target" className={input} value={target} onChange={(e) => chooseTarget(e.target.value)}>
-            <option value="">A new {kn}</option>
-            {choices.map((s) => (
-              <option key={s.id} value={s.id}>{mode === "create" ? "Edit" : "Replace"} {s.id} · {s.title} (Rev {s.revision})</option>
-            ))}
-          </select>
-          {!existing && (
-            <input aria-label="New ID" placeholder={kind === "sop" ? "New SOP ID, like SOP-PRD-003" : `New ID, like ${nextId(K.prefix, sops)}`}
-              className={input} value={newId} onChange={(e) => setNewId(e.target.value)} />
-          )}
-          {existing && <p className="text-sm text-muted">The current version is kept in the archive.</p>}
-        </div>
-
-        {mode === "create" ? (
-          !existing && (
-            <button type="button" disabled={!!busy} onClick={() => okToDrop() && startEditing(kind, null)}
-              className="flex h-11 items-center justify-center gap-2 rounded-lg font-semibold text-accent ring-1 ring-accent disabled:opacity-40">
-              {doc ? `Start over from the ${kn} template` : `+ New ${kn} from template`}
-            </button>
-          )
-        ) : (
+        {editing ? (
           <div className="flex flex-col gap-1">
-            <label htmlFor="file" className={label}>
-              {kind === "sop" ? "3. Scribe Word export (.docx)" : "3. Word file (.docx)"}
-            </label>
-            <input id="file" type="file" accept=".docx" onChange={(e) => onFile(e.target.files?.[0])} />
-            {parsed && kind === "sop" && <p className="text-sm text-muted">Found {parsed.steps.length} steps.</p>}
+            <label htmlFor="doc-id" className={label}>{K.idLabel.replace(":", "")}</label>
+            <input id="doc-id" className={`${input} font-mono`} value={newId} onChange={(e) => setNewId(e.target.value)} />
+            <p className="text-xs text-muted">
+              {renamed && SOP_ID_PATTERN.test(id)
+                ? `Changes from ${editing.id} to ${id}. Sign-offs, assignments and chart links move with it. Old links to ${editing.id} will stop working.`
+                : "Letters, then three digits, like POL-001 or SOP-PRD-001."}
+            </p>
           </div>
+        ) : (
+          <>
+            <div role="tablist" aria-label="Import or create" className="flex gap-1 rounded-lg bg-surface-2 p-1 ring-1 ring-line">
+              <button role="tab" aria-selected={mode === "create"} type="button" className={tab(mode === "create")} onClick={() => switchMode("create")}>
+                Create
+              </button>
+              <button role="tab" aria-selected={mode === "import"} type="button" className={tab(mode === "import")} onClick={() => switchMode("import")}>
+                Import Word file
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="kind" className={label}>1. What kind of document?</label>
+              <select id="kind" className={input} value={kind} onChange={(e) => switchKind(e.target.value as Kind)}>
+                <option value="sop">SOP (step-by-step procedure)</option>
+                <option value="policy">Policy</option>
+                <option value="handbook">Employee handbook section</option>
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="target" className={label}>2. New, or {mode === "create" ? "edit" : "replace"} one you have?</label>
+              <select id="target" className={input} value={target} onChange={(e) => chooseTarget(e.target.value)}>
+                <option value="">A new {kn}</option>
+                {choices.map((s) => (
+                  <option key={s.id} value={s.id}>{mode === "create" ? "Edit" : "Replace"} {s.id} · {s.title} (Rev {s.revision})</option>
+                ))}
+              </select>
+              {!existing && (
+                <input aria-label="New ID" placeholder={kind === "sop" ? "New SOP ID, like SOP-PRD-003" : `New ID, like ${nextId(K.prefix, sops)}`}
+                  className={input} value={newId} onChange={(e) => setNewId(e.target.value)} />
+              )}
+              {existing && <p className="text-sm text-muted">The current version is kept in the archive.</p>}
+            </div>
+
+            {mode === "create" ? (
+              !existing && (
+                <button type="button" disabled={!!busy} onClick={() => okToDrop() && startEditing(kind, null)}
+                  className="flex h-11 items-center justify-center gap-2 rounded-lg font-semibold text-accent ring-1 ring-accent disabled:opacity-40">
+                  {doc ? `Start over from the ${kn} template` : `+ New ${kn} from template`}
+                </button>
+              )
+            ) : (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="file" className={label}>
+                  {kind === "sop" ? "3. Scribe Word export (.docx)" : "3. Word file (.docx)"}
+                </label>
+                <input id="file" type="file" accept=".docx" onChange={(e) => onFile(e.target.files?.[0])} />
+                {parsed && kind === "sop" && <p className="text-sm text-muted">Found {parsed.steps.length} steps.</p>}
+              </div>
+            )}
+          </>
         )}
 
         <div className="flex flex-col gap-1">
@@ -497,10 +569,12 @@ export default function ImportForm({
               {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="rev" className={label}>Revision</label>
-            <input id="rev" className={input} value={rev} onChange={(e) => setRev(e.target.value)} />
-          </div>
+          {!editing && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="rev" className={label}>Revision</label>
+              <input id="rev" className={input} value={rev} onChange={(e) => setRev(e.target.value)} />
+            </div>
+          )}
         </div>
 
         <fieldset className="flex flex-col gap-1">
@@ -539,14 +613,37 @@ export default function ImportForm({
             </select>
           </div>
         </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="why" className={label}>What changed</label>
-          <input id="why" className={input} value={why} onChange={(e) => setWhy(e.target.value)} />
-        </div>
+        {editing && (
+          <fieldset className="flex flex-col gap-2 text-sm">
+            <legend className={label}>What kind of change is this?</legend>
+            <label className="flex items-start gap-2 pt-1">
+              <input type="radio" name="change" className="mt-1" checked={!newRevision}
+                onChange={() => { setNewRevision(false); setRev(editing.revision); }} />
+              <span><strong>Small fix.</strong> Stays Rev {editing.revision}. People who signed it don&apos;t sign again.</span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input type="radio" name="change" className="mt-1" checked={newRevision}
+                onChange={() => { setNewRevision(true); setRev(nextRev(editing.revision)); }} />
+              <span><strong>New revision.</strong> Everyone it applies to is asked to read and sign it again.</span>
+            </label>
+            {newRevision && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="rev" className={label}>New revision number</label>
+                <input id="rev" className={`${input} w-20`} value={rev} onChange={(e) => setRev(e.target.value)} />
+              </div>
+            )}
+          </fieldset>
+        )}
+        {newRevision && (
+          <div className="flex flex-col gap-1">
+            <label htmlFor="why" className={label}>What changed</label>
+            <input id="why" className={input} value={why} onChange={(e) => setWhy(e.target.value)} />
+          </div>
+        )}
 
         <button type="button" disabled={!ready || !!busy} onClick={publish}
           className="h-11 rounded-lg bg-btn font-semibold text-white disabled:opacity-40">
-          {status === "published" ? "Publish" : "Save draft"}
+          {status !== "published" ? "Save draft" : editing?.status === "published" ? "Save changes" : "Publish"}
         </button>
         {!ready && !busy && <p className="text-sm text-muted">To save, {missing.join(", ")}.</p>}
         {busy && <p role="status" className="text-sm text-muted">{busy}</p>}
@@ -568,7 +665,9 @@ export default function ImportForm({
           />
         ) : (
           <div className="flex h-full min-h-[70vh] flex-col items-center justify-center gap-3 p-8 text-center text-muted">
-            {mode === "create" ? (
+            {editing ? (
+              <p>{busy || "The document isn't open."}</p>
+            ) : mode === "create" ? (
               <>
                 <p>Start a new {kn} from the Yancey template, or pick one you have to edit it.</p>
                 <button type="button" disabled={!!busy} onClick={() => startEditing(kind, null)}
