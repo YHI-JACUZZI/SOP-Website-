@@ -1,3 +1,4 @@
+import { SOP_ID_PATTERN } from "@/lib/docId";
 import { createClient } from "@/lib/supabase/server";
 
 export type Sop = {
@@ -12,8 +13,7 @@ export type Sop = {
 
 const SOP_FIELDS = "id, title, revision, status, kind, for_everyone, department:departments(name)";
 
-// SOP IDs look like SOP-PRD-001. Anything else is never a file we serve.
-export const SOP_ID_PATTERN = /^SOP-[A-Z]{3}-\d{3}$/;
+export { SOP_ID_PATTERN };
 
 // Only returns SOPs the database's permission rules let this person see.
 // Drafts come back for admins only.

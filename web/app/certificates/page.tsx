@@ -1,7 +1,7 @@
 import Link from "next/link";
 import AppShell from "@/components/AppShell";
 import Icon from "@/components/Icon";
-import { listMyCerts, type MyCert } from "@/lib/certificates";
+import { listMyCerts, listUnsigned, type MyCert } from "@/lib/certificates";
 import { getMyProfile } from "@/lib/profile";
 import { certNumber } from "@/lib/signoff";
 import { shortDate } from "@/lib/tracking";
@@ -21,7 +21,7 @@ export default async function MyCertificates({ searchParams }: { searchParams: P
   const { kind: rawKind } = await searchParams;
   const kind: Kind = rawKind && rawKind in KINDS ? (rawKind as Kind) : "all";
   const profile = await getMyProfile();
-  const certs = await listMyCerts(profile?.id ?? "");
+  const [certs, unsigned] = await Promise.all([listMyCerts(profile?.id ?? ""), listUnsigned(profile?.id ?? "")]);
   const match = (c: MyCert, k: Kind) => k === "all" || (k === "signoff" ? c.kind === "Sign-off" : c.kind === "Refresher");
   const shown = certs.filter((c) => match(c, kind));
   const docs = new Set(certs.map((c) => c.sop_id)).size;
@@ -37,6 +37,25 @@ export default async function MyCertificates({ searchParams }: { searchParams: P
               : "Your sign-offs and passed refreshers are kept here."}
           </p>
         </div>
+
+        {unsigned.length > 0 && (
+          <section className="flex flex-col gap-3 rounded-[var(--radius-card)] bg-caution-bg p-5 text-caution">
+            <div>
+              <h2 className="font-display text-lg font-bold">Sign to get {unsigned.length === 1 ? "this certificate" : "these certificates"}</h2>
+              <p className="text-sm">You marked {unsigned.length === 1 ? "this" : "these"} complete before sign-offs were added. Open each one and sign at the bottom.</p>
+            </div>
+            <ul className="flex flex-wrap gap-2">
+              {unsigned.map((u) => (
+                <li key={u.sop_id}>
+                  <Link href={`/sops/${u.sop_id}#sign-off`}
+                    className="press flex h-10 items-center gap-2 rounded-[var(--radius-ctl)] border border-line bg-surface px-3.5 text-sm font-semibold text-foreground hover:border-accent hover:text-accent">
+                    <span className="font-mono text-[11px] text-accent">{u.sop_id}</span>{u.sop?.title} · Sign →
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {certs.length > 0 && (
           <nav aria-label="Filter certificates" className="flex flex-wrap gap-2">
@@ -61,7 +80,7 @@ export default async function MyCertificates({ searchParams }: { searchParams: P
             <span className="text-accent"><Icon name="award" /></span>
             <p className="font-semibold">{certs.length ? "None of this kind yet." : "No certificates yet."}</p>
             <p className="text-sm text-muted">
-              Read an assigned SOP, then sign off at the bottom of it. Your certificate shows up here straight away.
+              Read an SOP, then sign off at the bottom of it. Your certificate shows up here straight away.
             </p>
             <Link href="/sops?show=open" className="press flex h-10 items-center rounded-[var(--radius-ctl)] bg-btn px-4 text-sm font-semibold text-white hover:bg-btn-hover">
               See what&apos;s left to finish
