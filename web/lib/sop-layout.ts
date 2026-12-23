@@ -2,7 +2,8 @@
 // template, as Mike marked it up on 2026-11-07:
 //  - no orange running header bar, no "STANDARD OPERATING PROCEDURE" line
 //  - Department, SOP ID and Revision each on their own line
-//  - Table of Contents lists every section as a link
+//  - Table of Contents lists every section as a link, except the ones taken
+//    off it (data-off on the nav); a line can have its own wording (data-own)
 //  - no "Publishing & Use Checklist" section
 //  - Records & Documentation and Approval & Sign-off always present
 //  - Approval & Sign-off, then the Document Control table, at the very end
@@ -90,10 +91,22 @@ export function modernizeSop(html: string): string {
   if (tocHead) {
     const start = s.indexOf(tocHead[0]) + tocHead[0].length;
     const rest = s.slice(start);
+    const old = rest.match(/^\s*<nav class="toc"([^>]*)>([\s\S]*?)<\/nav>/);
+    const off = (old?.[1].match(/data-off="([^"]*)"/)?.[1] ?? "").split(" ").filter(Boolean);
+    const own = new Map([...(old?.[2] ?? "").matchAll(/<a href="#([^"]+)"[^>]* data-own[^>]*>([\s\S]*?)<\/a>/g)]
+      .map((m) => [m[1], clean(m[2]).replace(/^\d+\.\s*/, "")]));
+    const ids = new Set<string>();
+    const line = (id: string, heading: string) => {
+      const text = clean(heading);
+      const label = own.get(escAttr(id));
+      return label ? (text.match(/^\d+\.\s*/)?.[0] ?? "") + label : text;
+    };
     const links = [...rest.matchAll(/<h1 id="([^"]+)">([\s\S]*?)<\/h1>/g)]
-      .map((m) => `<a href="#${escAttr(m[1])}" target="_self">${clean(m[2]).replace(/&(?!amp;|lt;|gt;|quot;|#)/g, "&amp;")}</a>`)
+      .filter((m) => { ids.add(m[1]); return !off.includes(m[1]); })
+      .map((m) => `<a href="#${escAttr(m[1])}" target="_self"${own.has(escAttr(m[1])) ? ' data-own=""' : ""}>${line(m[1], m[2]).replace(/&(?!amp;|lt;|gt;|quot;|#)/g, "&amp;")}</a>`)
       .join("\n");
-    const nav = `\n<nav class="toc">\n${links}\n</nav>\n`;
+    const stillOff = off.filter((id) => ids.has(id));
+    const nav = `\n<nav class="toc"${stillOff.length ? ` data-off="${stillOff.join(" ")}"` : ""}>\n${links}\n</nav>\n`;
     const body = rest
       // The editor can leave a style on the old list, or a second list behind it.
       .replace(/^(?:\s*<nav class="toc"[^>]*>[\s\S]*?<\/nav>)+\s*/, "")
