@@ -28,7 +28,7 @@ export default async function EditDocumentPage({ params }: { params: Promise<{ i
     <AppShell profile={me}>
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-6 py-10">
         <div className="flex flex-col gap-1">
-          <Link href={`/sops/${sop.id}`} className="self-start text-sm font-medium text-accent">← Back to the document</Link>
+          <Link href="/admin/edit" className="self-start text-sm font-medium text-accent">← Back to Edit</Link>
           <h1 className="font-display text-3xl font-bold">Edit {sop.title}</h1>
           <p className="text-muted">
             Change the title, ID or details on the left, and click into the

@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { idPrefix, nextDocId, SOP_ID_PATTERN } from "@/lib/docId";
 import { modernizeSop, sopMetaHtml } from "@/lib/sop-layout";
 import { tidyForSave } from "@/lib/sop-editor";
+import DocPreview from "@/components/DocPreview";
 import SopEditor from "@/components/SopEditor";
 
 type Kind = "sop" | "policy" | "handbook";
@@ -266,6 +267,7 @@ export default function ImportForm({
   const frame = useRef<HTMLIFrameElement>(null);
   const lastFile = useRef<File | null>(null);
   const [edited, setEdited] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const K = KINDS[kind];
@@ -500,6 +502,12 @@ export default function ImportForm({
     return "<!doctype html>\n" + copy.documentElement.outerHTML;
   }
 
+  // The page exactly as saving would store it, without saving.
+  function showPreview() {
+    const typed = editorHtml();
+    if (typed) setPreview(modernizeSop(buildSop(typed, fields, false, newRevision)));
+  }
+
   async function publish() {
     if (!ready) return;
     setMessage(null);
@@ -552,7 +560,7 @@ export default function ImportForm({
       }
       setEdited(false);
       if (editing) {
-        router.push(`/sops/${id}`);
+        router.push(`/admin/edit?saved=${id}`);
         router.refresh();
         return;
       }
@@ -573,6 +581,7 @@ export default function ImportForm({
 
   return (
     <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+      {preview !== null && <DocPreview html={preview} title={title.trim() || `New ${kn}`} onClose={() => setPreview(null)} />}
       <div className="flex flex-col gap-4 self-start rounded-xl border border-line bg-surface p-5">
         {editing ? (
           <div className="flex flex-col gap-1">
@@ -772,6 +781,7 @@ export default function ImportForm({
             shrink={shrink}
             onEdited={() => setEdited(true)}
             onReady={() => fillOpenDoc(true)}
+            onPreview={showPreview}
             onHeader={() => document.getElementById("title")?.focus()}
             note={`Click anywhere in the document to type. Change the title, ID and department in the boxes on the left.${edited ? " (edited)" : ""}`}
           />
