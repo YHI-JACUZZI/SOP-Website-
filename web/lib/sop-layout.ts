@@ -36,6 +36,15 @@ const RECORDS = `<h1 id="records-documentation">9. Records &amp; Documentation</
 const clean = (s: string) => s.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
 const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
+const TOC_NAV = '<nav class="toc"([^>]*)>([\\s\\S]*?)</nav>';
+
+// What to keep from a leftover contents list: nothing for its lines, but a
+// paragraph or anything else that ended up inside it stays in the document.
+function leftoverText(inner: string): string {
+  const kept = inner.replace(/<a\b[^>]*>([\s\S]*?)<\/a>/g, (_m, t: string) => (clean(t).length > 200 ? `<p>${t}</p>` : ""));
+  return clean(kept.replace(/&nbsp;|\u00a0/g, " ")) || /<(?:img|table)\b/.test(kept) ? kept.trim() + "\n" : "";
+}
+
 export function sopMetaHtml(dept: string, id: string, rev: string): string {
   const e = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   return `<div class="sopmeta"><p>Department: ${e(dept)}</p><p>SOP ID: ${e(id)}</p><p>Revision: ${e(rev)}</p></div>`;
@@ -91,7 +100,7 @@ export function modernizeSop(html: string): string {
   if (tocHead) {
     const start = s.indexOf(tocHead[0]) + tocHead[0].length;
     const rest = s.slice(start);
-    const old = rest.match(/^\s*<nav class="toc"([^>]*)>([\s\S]*?)<\/nav>/);
+    const old = rest.match(new RegExp(TOC_NAV));
     const off = (old?.[1].match(/data-off="([^"]*)"/)?.[1] ?? "").split(" ").filter(Boolean);
     const own = new Map([...(old?.[2] ?? "").matchAll(/<a href="#([^"]+)"[^>]* data-own[^>]*>([\s\S]*?)<\/a>/g)]
       .map((m) => [m[1], clean(m[2]).replace(/^\d+\.\s*/, "")]));
@@ -107,9 +116,12 @@ export function modernizeSop(html: string): string {
       .join("\n");
     const stillOff = off.filter((id) => ids.has(id));
     const nav = `\n<nav class="toc"${stillOff.length ? ` data-off="${stillOff.join(" ")}"` : ""}>\n${links}\n</nav>\n`;
-    const body = rest
-      // The editor can leave a style on the old list, or a second list behind it.
-      .replace(/^(?:\s*<nav class="toc"[^>]*>[\s\S]*?<\/nav>)+\s*/, "")
+    // Drop the old list, and any leftover copy of it further down (older
+    // versions of the editor could split the list in two).
+    let lists = 0;
+    let body = rest.replace(new RegExp(TOC_NAV + "\\s*", "g"), (_m, _attrs: string, inner: string) => (lists++ ? leftoverText(inner) : ""));
+    if (lists > 1) body = body.replace(/^(?:\s*<p[^>]*>(?:\s|&nbsp;|\u00a0|<br[^>]*>)*<\/p>)+/, ""); // the blank lines between them
+    body = body.replace(/^\s+/, "")
       .replace(/^\s*<p><em>Before publishing[\s\S]*?<\/em><\/p>\s*/, "");
     s = s.slice(0, start) + nav + body;
   }
