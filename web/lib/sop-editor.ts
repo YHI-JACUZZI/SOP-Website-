@@ -23,7 +23,8 @@ function frag(doc: Document, html: string): Element[] {
 export function currentBlock(doc: Document): Element | null {
   let n: Node | null = doc.getSelection()?.anchorNode ?? null;
   while (n && n.parentNode && n.parentNode !== doc.body) n = n.parentNode;
-  return n && n.nodeType === 1 && n.parentNode === doc.body ? (n as Element) : null;
+  // The Table of Contents isn't a place to put things: it lists the headings.
+  return n && n.nodeType === 1 && n.parentNode === doc.body && !(n as Element).matches("nav.toc") ? (n as Element) : null;
 }
 
 function procedureHeading(doc: Document): Element | null {
@@ -130,23 +131,160 @@ function renumberSections(doc: Document) {
   });
 }
 
+// While editing, a heading carries its own contents wording (LABEL) or the
+// fact that it's left off the list (OFF). Saving moves both onto the nav,
+// where modernizeSop reads them, because saved headings only keep their id.
+const LABEL = "data-toc-label";
+const OFF = "data-toc-off";
+
+const oneLine = (s: string | null) => (s ?? "").replace(/\s+/g, " ").trim();
+const headingText = (h: Element) => oneLine((h.textContent ?? "").replace(NUMBER, ""));
+
+// The heading each line of the list stands for.
+const lineHeading = new WeakMap<Element, HTMLElement>();
+
+function giveId(doc: Document, h: HTMLElement) {
+  if (h.id) return;
+  const base = slug(h.textContent ?? "");
+  let id = base;
+  for (let k = 2; doc.getElementById(id); k++) id = `${base}-${k}`;
+  h.id = id;
+}
+
+// Make the Table of Contents editable: each line's wording is a text box, with
+// a button that takes the line off the list. (A text box, because in design
+// mode selecting all in an editable line would select the whole document.)
+export function setUpContents(doc: Document) {
+  const nav = doc.querySelector("nav.toc");
+  if (!nav) return;
+  nav.querySelectorAll("a[data-own]").forEach((a) => {
+    const h = doc.getElementById((a.getAttribute("href") ?? "").slice(1));
+    if (h) h.setAttribute(LABEL, oneLine((a.textContent ?? "").replace(NUMBER, "")));
+  });
+  (nav.getAttribute("data-off") ?? "").split(" ").filter(Boolean)
+    .forEach((id) => doc.getElementById(id)?.setAttribute(OFF, ""));
+  nav.replaceChildren();
+  const style = doc.createElement("style");
+  style.setAttribute("data-editor-only", "");
+  style.textContent = `.toc a { display: flex; align-items: baseline; gap: .3em; }
+.toc a input { flex: 1; min-width: 2em; border: 0; margin: 0; padding: 0; background: none; color: inherit; font: inherit; text-overflow: ellipsis; outline: none; border-radius: 3px; }
+.toc a input:hover { background: #FFF4EA; }
+.toc a input:focus { box-shadow: 0 0 0 2px #F47C20; }
+.toc a button { border: 0; background: none; color: #767676; font: inherit; line-height: 1; padding: 4px 8px; cursor: pointer; border-radius: 3px; }
+.toc a button:hover, .toc a button:focus-visible { background: #FBE3E0; color: #A32014; }`;
+  doc.head.append(style);
+  refreshContents(doc);
+}
+
 // Keep the Table of Contents in step with the headings while typing. Saving
 // rebuilds it the same way (modernizeSop), with links to each section.
 export function refreshContents(doc: Document) {
-  const nav = doc.querySelector("nav.toc");
-  if (!nav) return;
+  const toc = doc.getElementById("table-of-contents");
+  if (!toc) return;
+  let nav = doc.querySelector("nav.toc");
+  if (!nav) { // deleted by accident
+    nav = doc.createElement("nav");
+    nav.className = "toc";
+    nav.setAttribute("contenteditable", "false");
+    toc.after(nav);
+  }
   let n = 0;
-  const items = sectionHeadings(doc)
-    .map((h) => ({ id: h.id, text: (h.textContent ?? "").replace(NUMBER, "").replace(/\s+/g, " ").trim() }))
-    .filter((x) => x.text)
-    .map((x) => (x.id === "approval-sign-off" ? x.text : `${++n}. ${x.text}`));
-  const now = Array.from(nav.children).map((a) => a.textContent);
-  if (now.length === items.length && now.every((t, i) => t === items[i])) return;
-  nav.replaceChildren(...items.map((text) => {
-    const a = doc.createElement("a");
-    a.textContent = text;
-    return a;
-  }));
+  const seen = new Set<string>();
+  const items: { h: HTMLElement; num: string; text: string }[] = [];
+  sectionHeadings(doc).forEach((h) => {
+    // A heading split in two copies its settings: they belong to the first half.
+    if (h.id && seen.has(h.id)) { h.removeAttribute(LABEL); h.removeAttribute(OFF); }
+    seen.add(h.id);
+    const text = headingText(h);
+    if (!text) return;
+    const num = h.id === "approval-sign-off" ? "" : `${++n}.`;
+    if (!h.hasAttribute(OFF)) items.push({ h, num, text: h.getAttribute(LABEL) || text });
+  });
+  while (nav.children.length > items.length) nav.lastElementChild!.remove();
+  items.forEach(({ h, num, text }, i) => {
+    let a = nav.children[i];
+    if (!a) {
+      [a] = frag(doc, `<a><b style="font-weight:inherit"></b><input type="text"><button type="button">×</button></a>`);
+      nav.append(a);
+    }
+    const [number, label, remove] = Array.from(a.children) as [HTMLElement, HTMLInputElement, HTMLElement];
+    lineHeading.set(a, h);
+    number.hidden = !num;
+    if (number.textContent !== num) number.textContent = num;
+    // Leave the line being typed in alone, or the cursor would jump.
+    if (label !== doc.activeElement && label.value !== text) label.value = text;
+    label.setAttribute("aria-label", `Contents line for ${headingText(h)}`);
+    remove.title = "Remove from the Table of Contents";
+    remove.setAttribute("aria-label", `Remove ${text} from the Table of Contents`);
+  });
+}
+
+// Someone typed in a line of the Table of Contents: keep that wording for the
+// list only. Emptying the line goes back to the heading's own words.
+export function contentsLineTyped(doc: Document, label: HTMLInputElement) {
+  const h = lineHeading.get(label.closest("a")!);
+  if (!h) return;
+  const text = oneLine(label.value.replace(NUMBER, ""));
+  if (!text || text === headingText(h)) { h.removeAttribute(LABEL); return; }
+  giveId(doc, h);
+  h.setAttribute(LABEL, text);
+}
+
+// Sections every document has. Taken off the list, they stay as headings.
+const STANDARD = new Set([
+  "approval-sign-off",
+  "compliance-exceptions",
+  "definitions",
+  "definitions-acronyms",
+  "exceptions-troubleshooting",
+  "policy-statement",
+  "procedure",
+  "purpose",
+  "records-documentation",
+  "related-documents",
+  "related-documents-references",
+  "required-tools-systems-materials",
+  "revision-history",
+  "roles-responsibilities",
+  "safety-quality-compliance",
+  "scope",
+]);
+
+// Take a line off the Table of Contents. The document keeps its text: a
+// standard section stays a heading, anything else goes back to a normal line.
+// Returns what happened and how to put it back.
+export function removeFromContents(doc: Document, line: Element): { name: string; stillHeading: boolean; undo: () => void } | null {
+  const h = lineHeading.get(line);
+  if (!h) return null;
+  const name = h.getAttribute(LABEL) || headingText(h);
+  if (STANDARD.has(h.id)) {
+    h.setAttribute(OFF, "");
+    refreshContents(doc);
+    return { name, stillHeading: true, undo: () => { h.removeAttribute(OFF); refreshContents(doc); } };
+  }
+  const p = doc.createElement("p");
+  p.append(...Array.from(h.childNodes));
+  dropNumber(p);
+  h.replaceWith(p);
+  renumberSections(doc);
+  refreshContents(doc);
+  return {
+    name, stillHeading: false,
+    undo: () => {
+      if (!p.isConnected) return;
+      h.replaceChildren("0. ", ...Array.from(p.childNodes));
+      p.replaceWith(h);
+      renumberSections(doc);
+      refreshContents(doc);
+    },
+  };
+}
+
+function dropNumber(el: Element) {
+  const walk = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let t = walk.nextNode();
+  while (t && !(t.nodeValue ?? "").trim()) t = walk.nextNode();
+  if (t) t.nodeValue = (t.nodeValue ?? "").replace(NUMBER, "");
 }
 
 // Turn the line the cursor is in into a section heading, which lists it in
@@ -154,6 +292,7 @@ export function refreshContents(doc: Document) {
 export function addToContents(doc: Document): boolean {
   const cur = currentBlock(doc);
   const toc = doc.getElementById("table-of-contents");
+  if (cur?.hasAttribute(OFF)) { cur.removeAttribute(OFF); return true; } // a section taken off the list
   if (!cur || !toc || !/^(P|H2|H3|H4|H5|H6)$/.test(cur.tagName) || !(cur.textContent ?? "").trim() || cur.querySelector("img")) return false;
   if (!(toc.compareDocumentPosition(cur) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
   const h = doc.createElement("h1");
@@ -220,6 +359,8 @@ export function tidyForSave(doc: Document) {
   renumberSteps(doc);
   const used = new Set(Array.from(doc.querySelectorAll("[id]")).map((e) => e.id));
   const seen = new Set<string>();
+  const labels: [string, string][] = [];
+  const off: string[] = [];
   let past = false;
   doc.querySelectorAll("h1").forEach((h) => {
     if (h.classList.contains("title")) return;
@@ -227,6 +368,8 @@ export function tidyForSave(doc: Document) {
     if (!past) return;
     const txt = (h.textContent ?? "").trim();
     if (!txt) { h.remove(); return; }
+    const label = h.getAttribute(LABEL);
+    const isOff = h.hasAttribute(OFF);
     // Only the id stays on a heading: the contents list looks for exactly that.
     Array.from(h.attributes).forEach((a) => { if (a.name !== "id") h.removeAttribute(a.name); });
     if (h.id === "table-of-contents") return;
@@ -238,8 +381,25 @@ export function tidyForSave(doc: Document) {
       h.id = id;
     }
     seen.add(h.id);
+    if (isOff) off.push(h.id);
+    else if (label) labels.push([h.id, label]);
     if (h.id !== "approval-sign-off" && !/^\d+\.\s/.test(txt)) h.textContent = `0. ${txt}`;
   });
+  // Swap the editable list for plain links; modernizeSop fills in the rest.
+  const ui = doc.querySelectorAll("[data-editor-only]");
+  const nav = doc.querySelector("nav.toc");
+  if (ui.length && nav) {
+    nav.replaceChildren(...labels.map(([id, label]) => {
+      const a = doc.createElement("a");
+      a.setAttribute("href", `#${id}`);
+      a.setAttribute("data-own", "");
+      a.textContent = label;
+      return a;
+    }));
+    if (off.length) nav.setAttribute("data-off", off.join(" "));
+    else nav.removeAttribute("data-off");
+  }
+  ui.forEach((el) => el.remove());
   doc.querySelectorAll("img").forEach((img) => {
     if (!img.getAttribute("style")) img.setAttribute("style", "width:5.6in");
   });
