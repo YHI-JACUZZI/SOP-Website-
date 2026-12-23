@@ -5,6 +5,7 @@ import ImportForm from "@/components/ImportForm";
 import { getMyProfile } from "@/lib/profile";
 import { getSop } from "@/lib/sops";
 import { createClient } from "@/lib/supabase/server";
+import { listStepSopIds } from "@/lib/workflows";
 
 // Admins change a document after it's published: its title, ID, who it's
 // for, and the text itself.
@@ -14,12 +15,13 @@ export default async function EditDocumentPage({ params }: { params: Promise<{ i
   if (!sop || !me?.role?.is_admin) notFound();
 
   const supabase = await createClient();
-  const [{ data: sops }, { data: roles }, { data: departments }, { data: sopRoles }] =
+  const [{ data: sops }, { data: roles }, { data: departments }, { data: sopRoles }, plannedIds] =
     await Promise.all([
       supabase.from("sops").select("id, title, revision, department_id, status, kind, for_everyone").order("id"),
       supabase.from("roles").select("id, name, department_id").order("name"),
       supabase.from("departments").select("id, name").order("name"),
       supabase.from("sop_roles").select("sop_id, role_id"),
+      listStepSopIds(),
     ]);
 
   return (
@@ -40,6 +42,7 @@ export default async function EditDocumentPage({ params }: { params: Promise<{ i
           roles={roles ?? []}
           departments={departments ?? []}
           sopRoles={sopRoles ?? []}
+          plannedIds={plannedIds}
           me={me.full_name || me.email}
         />
       </main>

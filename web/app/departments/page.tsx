@@ -2,7 +2,7 @@ import Link from "next/link";
 import AppShell from "@/components/AppShell";
 import Icon from "@/components/Icon";
 import PendingButton from "@/components/PendingButton";
-import { DEPT_COLORS, DEPT_ICONS, deptStyle, listDepartments, listHubSops, type Department } from "@/lib/departments";
+import { COMPANY_WIDE, DEPT_COLORS, DEPT_ICONS, deptStyle, inDepartment, listDepartments, listHubSops, type Department } from "@/lib/departments";
 import { getMyProfile } from "@/lib/profile";
 import { saveDepartment, setDepartmentShown } from "./actions";
 
@@ -18,8 +18,9 @@ export default async function SopsByDepartment({
   const isAdmin = !!profile?.role?.is_admin;
   const editing = isAdmin && edit === "1";
   const myDept = profile?.role?.department?.id ?? null;
-  const count = (d: Department) => sops.filter((s) => s.department_id === d.id).length;
+  const count = (d: Department) => sops.filter((s) => inDepartment(s, d)).length;
   const shown = depts.filter((d) => (editing || d.active) && (isAdmin || d.id === myDept || count(d) > 0));
+  if (count(COMPANY_WIDE) > 0) shown.push(COMPANY_WIDE);
 
   return (
     <AppShell profile={profile}>
@@ -70,7 +71,7 @@ export default async function SopsByDepartment({
                     </span>
                     <Icon name="arrowRight" className="size-[18px] text-muted transition group-hover:translate-x-0.5 group-hover:text-[var(--dc)]" />
                   </Link>
-                  {editing && (
+                  {editing && d.id !== COMPANY_WIDE.id && (
                     <details className="rounded-2xl border border-line bg-surface px-4 py-2 text-sm">
                       <summary className="cursor-pointer py-1 font-semibold">Edit {d.name}</summary>
                       <DeptForm d={d} />

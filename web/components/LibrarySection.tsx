@@ -127,7 +127,7 @@ export default async function LibrarySection({
             <h3 className="font-display text-lg font-bold">Admins: add a document to {copy.title}</h3>
             <p className="text-sm text-muted">
               First bring the Word file in with <Link href="/admin/import" className="text-accent underline">Import-Create</Link> (an ID
-              like {kind === "handbook" ? "SOP-HBK-001" : "SOP-POL-001"} works well), then file it here.
+              like {kind === "handbook" ? "SOP-HBK-001" : "POL-COM-001"} works well), then file it here.
             </p>
             <input type="hidden" name="kind" value={kind} />
             <input type="hidden" name="back" value={kind} />

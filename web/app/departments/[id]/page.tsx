@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import AppShell from "@/components/AppShell";
 import Icon from "@/components/Icon";
-import { deptStyle, listDepartments, listHubSops, type HubSop } from "@/lib/departments";
+import { COMPANY_WIDE, deptStyle, inDepartment, listDepartments, listHubSops, type HubSop } from "@/lib/departments";
 import { getMyProfile } from "@/lib/profile";
 import { getAllCharts } from "@/lib/workflows";
 import { setSopGeneral } from "../actions";
@@ -27,11 +27,11 @@ export default async function DepartmentSops({
   const { view: v, edit, error } = await searchParams;
   const view: ViewId = VIEWS.some((x) => x.id === v) ? (v as ViewId) : "process";
   const [profile, depts, allSops, charts] = await Promise.all([getMyProfile(), listDepartments(), listHubSops(), getAllCharts()]);
-  const dept = depts.find((d) => String(d.id) === id);
+  const dept = [...depts, COMPANY_WIDE].find((d) => String(d.id) === id);
   if (!dept) notFound();
   const isAdmin = !!profile?.role?.is_admin;
   const editing = isAdmin && edit === "1";
-  const sops = allSops.filter((s) => s.department_id === dept.id);
+  const sops = allSops.filter((s) => inDepartment(s, dept));
   // Not your department and nothing in it for you looks the same as not found.
   if (!isAdmin && sops.length === 0 && profile?.role?.department?.id !== dept.id) notFound();
 
