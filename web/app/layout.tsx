@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { Allura, JetBrains_Mono, Manrope } from "next/font/google";
+import PreviewBar from "@/components/PreviewBar";
+import { getMyProfile } from "@/lib/profile";
+import { getPreview } from "@/lib/supabase/server";
 import "./globals.css";
 
 // "Ember" look: Manrope for headings and text.
@@ -34,12 +37,20 @@ export default async function RootLayout({
 }>) {
   // Each person's light/dark pick. Ember is dark first, so dark is the default.
   const theme = (await cookies()).get("theme")?.value === "light" ? "light" : "dark";
+  const preview = await getPreview();
+  const seenAs = preview && (await getMyProfile());
   return (
     <html lang="en" data-theme={theme}>
       <body
         className={`${manrope.variable} ${jetbrainsMono.variable} ${allura.variable} antialiased`}
       >
         {children}
+        {preview && (
+          <PreviewBar
+            who={!seenAs ? null : preview.kind === "role" ? `any ${seenAs.role?.name}` : seenAs.full_name || seenAs.email}
+            role={preview.kind === "person" ? seenAs?.role?.name ?? "No role yet" : null}
+          />
+        )}
       </body>
     </html>
   );

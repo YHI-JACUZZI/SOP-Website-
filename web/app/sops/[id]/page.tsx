@@ -7,7 +7,7 @@ import { getMyProfile } from "@/lib/profile";
 import { PASS_MARK, refresherStatement, signOffStatement } from "@/lib/signoff";
 import { changesSince, loadDoc, revisionHistory, type RevisionRow } from "@/lib/sopDoc";
 import { getSop } from "@/lib/sops";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getPreview } from "@/lib/supabase/server";
 import { isAssigned, shortDate, statusFor, STATUS_STYLE, type Assignment, type Refresher } from "@/lib/tracking";
 
 type MyCompletion = {
@@ -23,10 +23,11 @@ export default async function SopPage({ params }: { params: Promise<{ id: string
 
   const supabase = await createClient();
   const me = profile?.id ?? "";
+  const previewing = !!(await getPreview());
   const roleId = profile?.role?.id ?? null;
   const [, { data: completions }, { data: assignments }, { data: refreshers }, { data: canEditQuiz }] = await Promise.all([
     // Record that this person opened it ("In progress" on the team dashboard).
-    profile
+    profile && !previewing
       ? supabase.from("sop_views").upsert({ sop_id: sop.id, person_id: me, last_viewed_at: new Date().toISOString() }, { onConflict: "sop_id,person_id" })
       : Promise.resolve(null),
     supabase.from("completions").select("sop_id, person_id, revision, completed_at, signed_name, certificate_id")
