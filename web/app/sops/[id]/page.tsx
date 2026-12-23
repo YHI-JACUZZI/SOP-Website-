@@ -62,9 +62,12 @@ export default async function SopPage({ params }: { params: Promise<{ id: string
     <AppShell profile={profile}>
       <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-6 py-4">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex flex-wrap items-baseline gap-x-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Link href="/" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-sm font-semibold text-ink hover:border-accent hover:text-accent">
+              ← Back to dashboard
+            </Link>
             <Link href={sop.kind === "policy" ? `/policies?doc=${sop.id}` : "/sops"} className="text-sm font-medium text-accent">
-              {sop.kind === "policy" ? "← Policies" : "← My SOPs"}
+              {sop.kind === "policy" ? "Policies" : "My SOPs"}
             </Link>
             <span className="font-mono text-xs tracking-wide text-accent">{sop.id} · Rev {sop.revision}</span>
           </div>
