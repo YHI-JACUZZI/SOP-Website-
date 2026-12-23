@@ -90,6 +90,13 @@ async function selectSteps(chartId?: string) {
   return get(STEP_FIELDS);
 }
 
+// Every SOP ID a chart step already points at, written or not.
+export async function listStepSopIds(): Promise<string[]> {
+  const { data } = await selectSteps();
+  const steps = (data ?? []) as unknown as Step[];
+  return [...new Set(steps.flatMap((s) => [s.sop_id, ...Object.values(s.versions ?? {}).map((v) => v.sop_id)]).filter((x): x is string => !!x))];
+}
+
 export type MapChart = Workflow & { summary: string | null; steps: Step[] };
 
 // Every chart this person may see, with its steps, for the zoomable map.

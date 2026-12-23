@@ -21,11 +21,12 @@ const STYLES: [string, string][] = [
 ];
 
 export default function SopEditor({
-  html, frame, onEdited, onHeader, onPreview, shrink, note,
+  html, frame, onEdited, onReady, onHeader, onPreview, shrink, note,
 }: {
   html: string;
   frame: RefObject<HTMLIFrameElement | null>;
   onEdited: () => void;
+  onReady: () => void; // the document has loaded and can be filled in
   onHeader: () => void; // someone clicked the title or ID lines, which are set by the form
   onPreview: () => void;
   shrink: (src: string) => Promise<string>;
@@ -60,6 +61,7 @@ export default function SopEditor({
       refreshContents(d);
       onEdited();
     });
+    onReady();
     // The title, department, ID and revision come from the form when saving,
     // so typing over them here would be lost. A click goes to the form instead.
     d.querySelectorAll(LOCKED_BLOCKS).forEach((el) => el.setAttribute("contenteditable", "false"));

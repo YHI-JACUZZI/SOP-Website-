@@ -75,7 +75,7 @@ export default function EditTable({ rows }: { rows: EditRow[] }) {
                   </td>
                   <td className={`${td} font-mono text-xs text-accent`}>{r.id}</td>
                   <td className={td}>{KIND[r.kind] ?? "SOP"}</td>
-                  <td className={td}>{r.department ?? (r.for_everyone ? "Company-wide" : <span className="text-muted">–</span>)}</td>
+                  <td className={td}>{r.department ?? (r.for_everyone ? "Company Wide" : <span className="text-muted">–</span>)}</td>
                   <td className={td}>{r.revision}</td>
                   <td className={td}><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${st.style}`}>{st.text}</span></td>
                   <td className={td}>{shortDate(r.updated_at)}</td>

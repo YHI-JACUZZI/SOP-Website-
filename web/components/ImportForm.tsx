@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { SOP_ID_PATTERN } from "@/lib/docId";
+import { idPrefix, nextDocId, SOP_ID_PATTERN } from "@/lib/docId";
 import { modernizeSop, sopMetaHtml } from "@/lib/sop-layout";
 import { tidyForSave } from "@/lib/sop-editor";
 import DocPreview from "@/components/DocPreview";
@@ -126,6 +126,29 @@ type Fields = {
   why: string; status: string; supersedes: string; desc: string; steps: Step[]; idLabel: string;
 };
 
+// The title, department, ID and revision at the top of the page.
+function fillHeader(d: Document, f: Fields) {
+  d.title = f.title;
+  const ht = d.querySelector("h1.title");
+  if (ht) ht.textContent = f.title;
+  const tt = d.querySelector('[data-custom-style="Title"]');
+  if (tt) tt.innerHTML = `<p>${esc(f.title)}</p>`;
+  const meta = d.querySelector(".sopmeta");
+  const t = d.createElement("template");
+  t.innerHTML = sopMetaHtml(f.dept || "[Department]", f.id, f.rev).replace("SOP ID:", f.idLabel);
+  // Only the text inside changes, so the editor's lock on the block stays.
+  if (meta) meta.replaceChildren(...Array.from(t.content.firstElementChild!.childNodes));
+  else tt?.after(t.content); // put back if it was deleted in the editor
+}
+
+// "Process owner / department" in Document control. The Roles table has a
+// "Process owner" row of its own, which this must not match.
+function processOwnerCell(d: Document): HTMLTableCellElement | null {
+  const tr = Array.from(d.querySelectorAll("tr")).find((r) => r.cells.length > 1 && /Process owner\s*\/\s*department/i.test(r.cells[0].textContent ?? ""));
+  return tr?.cells[1] ?? null;
+}
+const isBlank = (cell: Element) => /^(\[|$)/.test((cell.textContent ?? "").trim());
+
 // Put the Scribe content into the Yancey SOP layout: the SOP's current
 // version if it has one, otherwise the blank template. With content=false
 // only the header, details table and revision history are refreshed, so
@@ -155,19 +178,11 @@ function buildSop(base: string, f: Fields, content = true, newRevision = true): 
     return tr;
   };
 
-  d.title = f.title;
-  const ht = d.querySelector("h1.title");
-  if (ht) ht.textContent = f.title;
-  const tt = d.querySelector('[data-custom-style="Title"]');
-  if (tt) tt.innerHTML = `<p>${esc(f.title)}</p>`;
-  const meta = d.querySelector(".sopmeta");
-  const metaHtml = sopMetaHtml(f.dept, f.id, f.rev).replace("SOP ID:", f.idLabel);
-  if (meta) meta.outerHTML = metaHtml;
-  else tt?.insertAdjacentHTML("afterend", metaHtml); // put back if it was deleted in the editor
+  fillHeader(d, f);
   const owner = row(/Document owner/i);
   if (owner && /^\[/.test(owner.cells[1].textContent!.trim()) && f.by) owner.cells[1].textContent = f.by;
-  const po = row(/Process owner/i);
-  if (po && /^\[/.test(po.cells[1].textContent!.trim())) po.cells[1].textContent = f.dept;
+  const po = processOwnerCell(d);
+  if (po && isBlank(po) && f.dept) po.textContent = f.dept;
   if (newRevision) row(/Effective date/i, f.date);
   row(/Document status/i, f.status);
   if (newRevision) row(/Supersedes/i, f.supersedes);
@@ -207,25 +222,25 @@ function buildSop(base: string, f: Fields, content = true, newRevision = true): 
 const label = "text-xs font-semibold uppercase tracking-wide text-muted";
 const input = "h-10 rounded-lg border border-line bg-surface px-3";
 
-const KINDS: Record<Kind, { name: string; prefix: string; idLabel: string; template: string; why: string }> = {
-  sop: { name: "SOP", prefix: "SOP-", idLabel: "SOP ID:", template: "/sop-template.html", why: "Imported from Scribe" },
-  policy: { name: "Policy", prefix: "SOP-POL-", idLabel: "Policy ID:", template: "/policy-template.html", why: "Imported from Word" },
-  handbook: { name: "Handbook section", prefix: "SOP-HBK-", idLabel: "Document ID:", template: "/policy-template.html", why: "Imported from Word" },
+const KINDS: Record<Kind, { name: string; idLabel: string; template: string; why: string }> = {
+  sop: { name: "SOP", idLabel: "SOP ID:", template: "/sop-template.html", why: "Imported from Scribe" },
+  policy: { name: "Policy", idLabel: "Policy ID:", template: "/policy-template.html", why: "Imported from Word" },
+  handbook: { name: "Handbook section", idLabel: "Document ID:", template: "/policy-template.html", why: "Imported from Word" },
 };
 
-// The next unused ID with this prefix, like SOP-POL-004.
-function nextId(prefix: string, sops: SopRow[]): string {
-  const n = sops.filter((s) => s.id.startsWith(prefix)).map((s) => Number(s.id.slice(-3)) || 0);
-  return prefix + String(Math.max(0, ...n) + 1).padStart(3, "0");
-}
+// The department box: a department's id, COMPANY for company-wide, or "" until one is picked.
+const COMPANY = 0;
+const COMPANY_NAME = "Company Wide";
+type DeptChoice = number | "";
 
 export default function ImportForm({
-  sops, roles, departments, sopRoles, me, editId,
+  sops, roles, departments, sopRoles, plannedIds, me, editId,
 }: {
   sops: SopRow[];
   roles: Role[];
   departments: Department[];
   sopRoles: { sop_id: string; role_id: number }[];
+  plannedIds: string[]; // IDs already on chart steps, whose documents may not be written yet
   me: string;
   editId?: string; // edit this existing document (the /sops/[id]/edit page)
 }) {
@@ -238,7 +253,7 @@ export default function ImportForm({
   const [target, setTarget] = useState(editing?.id ?? ""); // existing SOP id, or "" for a new one
   const [newId, setNewId] = useState(editing?.id ?? "");
   const [title, setTitle] = useState(editing?.title ?? "");
-  const [deptId, setDeptId] = useState<number | "">(editing?.department_id ?? "");
+  const [deptId, setDeptId] = useState<DeptChoice>(editing ? editing.department_id ?? COMPANY : "");
   const [roleIds, setRoleIds] = useState<number[]>(editing ? sopRoles.filter((r) => r.sop_id === editing.id).map((r) => r.role_id) : []);
   const [everyone, setEveryone] = useState(editing?.for_everyone ?? false);
   const [rev, setRev] = useState(editing?.revision ?? "00");
@@ -261,25 +276,58 @@ export default function ImportForm({
   const existing = choices.find((s) => s.id === target) ?? null;
   const id = existing && !editing ? existing.id : newId.trim().toUpperCase();
   const renamed = !!editing && id !== editing.id;
-  const deptName = departments.find((d) => d.id === deptId)?.name ?? "";
+  const deptName = deptId === COMPANY ? COMPANY_NAME : departments.find((d) => d.id === deptId)?.name ?? "";
+  const prefixFor = (k: Kind, d: DeptChoice) =>
+    d === "" && k !== "handbook" ? "" : idPrefix(k, departments.find((x) => x.id === d)?.name ?? null);
+  // The next ID in order for this type and department. "" until a department is picked.
+  const nextFor = (k: Kind, d: DeptChoice) => {
+    const p = prefixFor(k, d);
+    return p && nextDocId(p, [...sops.map((s) => s.id), ...plannedIds]);
+  };
+  const prefix = prefixFor(kind, deptId);
+  const standard = !!prefix && id.startsWith(prefix) && SOP_ID_PATTERN.test(id);
   const roleNames = roles.filter((r) => roleIds.includes(r.id)).map((r) => r.name).join(", ");
   const hasContent = mode === "create" ? !!doc : kind === "sop" ? !!parsed : wordBody !== null;
   const missing = [
     !hasContent && (mode === "create" ? "start a document" : "upload the Word file"),
-    !SOP_ID_PATTERN.test(id) && `enter an ID like ${kind === "sop" ? "SOP-PRD-003" : nextId(K.prefix, sops)}`,
+    // Documents that already have an older ID can keep it.
+    prefix && !standard && !existing && "give the ID a three-digit number",
+    prefix && !standard && renamed && `use an ID like ${nextFor(kind, deptId)}`,
     !title.trim() && "add a title",
     editing && newRevision && rev.trim() === editing.revision && "give the new revision a new number",
-    deptId === "" && kind === "sop" && "choose a department",
+    deptId === "" && "choose a department",
   ].filter(Boolean) as string[];
   const ready = missing.length === 0;
 
   const fields = useMemo<Fields>(() => ({
-    id: id || "[SOP-XXX]", title: title.trim() || parsed?.title || `[${K.name} Title]`, rev, date: today(), by, why,
+    id: id || "[ID]", title: title.trim() || parsed?.title || `[${K.name} Title]`, rev, date: today(), by, why,
     status: status === "published" ? "Published" : "Draft",
-    dept: [deptName || (everyone ? "Company-wide" : ""), roleNames].filter(Boolean).join(" · "),
+    dept: [deptName, everyone ? "" : roleNames].filter(Boolean).join(" · "),
     supersedes: existing ? `${existing.id} Rev ${existing.revision}` : "N/A",
     desc: parsed?.desc ?? "", steps: parsed?.steps ?? [], idLabel: K.idLabel,
-  }), [parsed, id, title, rev, by, why, status, deptName, roleNames, existing, everyone, K]);
+  }), [parsed, id, title, rev, by, why, status, deptName, everyone, roleNames, existing, K]);
+
+  // Keep the open document in step with the boxes on the left. The process
+  // owner is only replaced if it's blank, was filled in from the boxes, or the
+  // document has just been made company-wide. An owner typed by hand stays.
+  const filledOwner = useRef(fields.dept);
+  function fillOpenDoc(justOpened: boolean) {
+    const d = frame.current?.contentDocument;
+    if (!doc || !d?.body) return;
+    fillHeader(d, fields);
+    const po = processOwnerCell(d);
+    if (po && fields.dept) {
+      const auto = (po.textContent ?? "").trim() === filledOwner.current;
+      const madeCompanyWide = !justOpened && deptId === COMPANY && !filledOwner.current.startsWith(COMPANY_NAME);
+      if (isBlank(po) || auto || madeCompanyWide) po.textContent = fields.dept;
+    }
+    if (fields.dept) filledOwner.current = fields.dept;
+  }
+  useEffect(() => {
+    fillOpenDoc(false);
+    // Only when a box that shows in the document changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fields.title, fields.id, fields.rev, fields.dept]);
 
   const okToDrop = () => !edited || window.confirm("Your typed changes in the editor will be lost. Carry on?");
 
@@ -322,12 +370,38 @@ export default function ImportForm({
     setWordBody(null);
   }
 
+  // After one document is saved, the next one gets the next number.
+  function freshId() {
+    if (!editing && sops.some((s) => s.id === newId)) setNewId(nextFor(kind, deptId));
+  }
+
+  // Company Wide and "Everyone in the company" go together: picking one sets the other.
+  function changeDept(d: DeptChoice) {
+    if (d === COMPANY) setEveryone(true);
+    else if (deptId === COMPANY) setEveryone(false);
+    setDeptId(d);
+    if (!editing && !existing) setNewId(nextFor(kind, d));
+  }
+
+  const deptBefore = useRef<DeptChoice>("");
+  function changeEveryone(on: boolean) {
+    if (on && deptId !== COMPANY) {
+      deptBefore.current = deptId;
+      changeDept(COMPANY);
+    } else if (!on && deptId === COMPANY && deptBefore.current !== "") {
+      changeDept(deptBefore.current); // ticked by mistake: put the department back
+    } else {
+      setEveryone(on);
+    }
+  }
+
   // A blank template (or the chosen document's current version) in the editor.
   async function startEditing(k: Kind, s: SopRow | null) {
     setBusy("Opening the template…");
     setMessage(null);
+    freshId();
     const base = await fetchBase(k, s);
-    const html = s ? modernizeSop(base) : buildSop(base, { ...fields, id: newId || "[SOP-XXX]", idLabel: KINDS[k].idLabel }, false);
+    const html = s ? modernizeSop(base) : buildSop(base, { ...fields, id: newId || "[ID]", idLabel: KINDS[k].idLabel }, false);
     setDoc(s ? html : starterSteps(html, k));
     setEdited(false);
     setBusy("");
@@ -344,8 +418,12 @@ export default function ImportForm({
     if (k === kind || !okToDrop()) return;
     setKind(k);
     setTarget("");
-    setNewId(k === "sop" ? "" : nextId(KINDS[k].prefix, sops));
-    setEveryone(k === "handbook");
+    // Policies and handbook sections are usually for the whole company.
+    const d = k === "sop" ? "" : COMPANY;
+    setDeptId(d);
+    deptBefore.current = "";
+    setNewId(nextFor(k, d));
+    setEveryone(d === COMPANY);
     resetDoc();
     if (mode === "import") setWhy(KINDS[k].why);
   }
@@ -355,6 +433,7 @@ export default function ImportForm({
     if (ask && !okToDrop()) return;
     lastFile.current = file;
     setMessage(null);
+    if (!s) freshId();
     setBusy("Reading the Word file…");
     try {
       const buf = await file.arrayBuffer();
@@ -397,12 +476,13 @@ export default function ImportForm({
       setRev("00");
       setWhy(mode === "create" ? "Initial release" : K.why);
       setTitle("");
+      setNewId(nextFor(kind, deptId));
       if (mode === "create") resetDoc();
       else if (lastFile.current) await onFile(lastFile.current, null, false);
       return;
     }
     setTitle(s.title);
-    setDeptId(s.department_id ?? "");
+    setDeptId(s.department_id ?? COMPANY);
     setRoleIds(sopRoles.filter((r) => r.sop_id === s.id).map((r) => r.role_id));
     setEveryone(s.for_everyone);
     setRev(nextRev(s.revision));
@@ -447,7 +527,7 @@ export default function ImportForm({
         const { error } = await docs.upload(`archive/${existing.id}-rev${existing.revision}-${Date.now()}.html`, asHtml(oldHtml));
         if (error) throw error;
       }
-      if (renamed) {
+      if (!existing || renamed) {
         // Someone may have used the ID since this page was opened.
         const { data: taken } = await supabase.from("sops").select("id").eq("id", id).maybeSingle();
         if (taken) throw new Error(`${id} is already used. Pick another ID.`);
@@ -469,7 +549,7 @@ export default function ImportForm({
       }
 
       const { error: sopError } = await supabase.from("sops").upsert({
-        id, title: title.trim(), revision: rev, department_id: deptId === "" ? null : deptId, status,
+        id, title: title.trim(), revision: rev, department_id: deptId || null, status,
         kind, for_everyone: everyone, updated_at: new Date().toISOString(),
       });
       if (sopError) throw sopError;
@@ -510,8 +590,14 @@ export default function ImportForm({
             <p className="text-xs text-muted">
               {renamed && SOP_ID_PATTERN.test(id)
                 ? `Changes from ${editing.id} to ${id}. Sign-offs, assignments and chart links move with it. Old links to ${editing.id} will stop working.`
-                : "Letters, then three digits, like POL-001 or SOP-PRD-001."}
+                : `Type, department, then a number, like ${nextFor(kind, deptId)}.`}
             </p>
+            {prefix && !standard && (
+              <button type="button" onClick={() => setNewId(nextFor(kind, deptId))}
+                className="self-start text-sm font-semibold text-accent underline">
+                Use the standard ID, {nextFor(kind, deptId)}
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -541,10 +627,6 @@ export default function ImportForm({
                   <option key={s.id} value={s.id}>{mode === "create" ? "Edit" : "Replace"} {s.id} · {s.title} (Rev {s.revision})</option>
                 ))}
               </select>
-              {!existing && (
-                <input aria-label="New ID" placeholder={kind === "sop" ? "New SOP ID, like SOP-PRD-003" : `New ID, like ${nextId(K.prefix, sops)}`}
-                  className={input} value={newId} onChange={(e) => setNewId(e.target.value)} />
-              )}
               {existing && <p className="text-sm text-muted">The current version is kept in the archive.</p>}
             </div>
 
@@ -574,9 +656,10 @@ export default function ImportForm({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
-            <label htmlFor="dept" className={label}>Department{kind !== "sop" && " (optional)"}</label>
-            <select id="dept" className={input} value={deptId} onChange={(e) => setDeptId(e.target.value ? Number(e.target.value) : "")}>
-              <option value="">{kind === "sop" ? "Choose…" : "None"}</option>
+            <label htmlFor="dept" className={label}>Department</label>
+            <select id="dept" className={input} value={deptId} onChange={(e) => changeDept(e.target.value ? Number(e.target.value) : "")}>
+              {deptId === "" && <option value="">Choose…</option>}
+              <option value={COMPANY}>{COMPANY_NAME}</option>
               {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </div>
@@ -588,12 +671,37 @@ export default function ImportForm({
           )}
         </div>
 
+        {!editing && !existing && (
+          <div className="flex flex-col gap-1">
+            <label htmlFor="new-number" className={label}>{K.idLabel.replace(":", "")}</label>
+            {prefix ? (
+              <>
+                <div className="flex items-center gap-1 font-mono">
+                  <span>{prefix}</span>
+                  <input id="new-number" inputMode="numeric" maxLength={3} className={`${input} w-20`}
+                    value={newId.slice(prefix.length)} onChange={(e) => setNewId(prefix + e.target.value.replace(/\D/g, ""))} />
+                </div>
+                <p className="text-xs text-muted">
+                  {plannedIds.includes(id) && !sops.some((s) => s.id === id)
+                    ? "A flowchart step already uses this ID. That step will open this document."
+                    : "Filled in with the next number in order. Change it to match a flowchart step."}
+                </p>
+              </>
+            ) : (
+              <p className="text-sm text-muted">Choose a department and the next ID fills in here.</p>
+            )}
+          </div>
+        )}
+
         <fieldset className="flex flex-col gap-1">
           <legend className={label}>Who is it for?</legend>
           <label className="flex items-center gap-2 pt-1 text-sm font-semibold">
-            <input type="checkbox" checked={everyone} onChange={(e) => setEveryone(e.target.checked)} />
+            <input type="checkbox" checked={everyone} onChange={(e) => changeEveryone(e.target.checked)} />
             Everyone in the company
           </label>
+          {everyone && deptId === COMPANY && (
+            <p className="text-xs text-muted">Department and process owner are set to {COMPANY_NAME}.</p>
+          )}
           {!everyone && (
             <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-1 text-sm">
               {roles.filter((r) => r.department_id !== null).map((r) => (
@@ -672,9 +780,10 @@ export default function ImportForm({
             frame={frame}
             shrink={shrink}
             onEdited={() => setEdited(true)}
+            onReady={() => fillOpenDoc(true)}
             onPreview={showPreview}
             onHeader={() => document.getElementById("title")?.focus()}
-            note={`Click anywhere in the document to type. Change the title, ID and department in the boxes on the left. They go onto the page when you save.${edited ? " (edited)" : ""}`}
+            note={`Click anywhere in the document to type. Change the title, ID and department in the boxes on the left.${edited ? " (edited)" : ""}`}
           />
         ) : (
           <div className="flex h-full min-h-[70vh] flex-col items-center justify-center gap-3 p-8 text-center text-muted">
