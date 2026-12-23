@@ -133,12 +133,11 @@ function fillHeader(d: Document, f: Fields) {
   const tt = d.querySelector('[data-custom-style="Title"]');
   if (tt) tt.innerHTML = `<p>${esc(f.title)}</p>`;
   const meta = d.querySelector(".sopmeta");
-  if (meta) {
-    // Only the text inside changes, so anything set on the block itself stays.
-    const t = d.createElement("template");
-    t.innerHTML = sopMetaHtml(f.dept || "[Department]", f.id, f.rev).replace("SOP ID:", f.idLabel);
-    meta.replaceChildren(...Array.from(t.content.firstElementChild!.childNodes));
-  }
+  const t = d.createElement("template");
+  t.innerHTML = sopMetaHtml(f.dept || "[Department]", f.id, f.rev).replace("SOP ID:", f.idLabel);
+  // Only the text inside changes, so the editor's lock on the block stays.
+  if (meta) meta.replaceChildren(...Array.from(t.content.firstElementChild!.childNodes));
+  else tt?.after(t.content); // put back if it was deleted in the editor
 }
 
 // "Process owner / department" in Document control. The Roles table has a
@@ -773,7 +772,8 @@ export default function ImportForm({
             shrink={shrink}
             onEdited={() => setEdited(true)}
             onReady={() => fillOpenDoc(true)}
-            note={`Click anywhere in the document to type. The title, ID, department and revision come from the boxes on the left.${edited ? " (edited)" : ""}`}
+            onHeader={() => document.getElementById("title")?.focus()}
+            note={`Click anywhere in the document to type. Change the title, ID and department in the boxes on the left.${edited ? " (edited)" : ""}`}
           />
         ) : (
           <div className="flex h-full min-h-[70vh] flex-col items-center justify-center gap-3 p-8 text-center text-muted">

@@ -4,6 +4,9 @@
 
 const STEP = 'div[data-custom-style="List Paragraph"]';
 
+// The title and the Department / ID / Revision lines at the top of the page.
+export const HEADER_BLOCKS = '[data-custom-style="Title"], .sopmeta';
+
 const slug = (s: string) =>
   s.toLowerCase().replace(/^\s*\d+\.\s*/, "").replace(/&/g, " ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "section";
 
@@ -147,6 +150,7 @@ export function addTableRow(doc: Document): boolean {
 // and give new section headings an id (the Table of Contents links to it)
 // and a number (so the sections are numbered in order).
 export function tidyForSave(doc: Document) {
+  doc.querySelectorAll(HEADER_BLOCKS).forEach((el) => el.removeAttribute("contenteditable"));
   doc.querySelectorAll(STEP).forEach((d) => {
     if (!(d.textContent ?? "").replace(/^\s*\d+\.\s*/, "").trim() && !d.querySelector("img")) d.remove();
   });

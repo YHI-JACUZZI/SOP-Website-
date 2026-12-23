@@ -16,6 +16,8 @@ type Item = { href: string; label: string; icon: IconName; match?: string[]; bad
 const DASHBOARD = ["/", "/search"];
 
 function isActive(path: string, item: Item) {
+  // A document's edit page belongs to "Edit", not "My SOPs".
+  if (/^\/sops\/[^/]+\/edit$/.test(path)) return item.href === "/admin/edit";
   return (item.match ?? [item.href]).some((m) => (m === "/" ? path === "/" : path === m || path.startsWith(`${m}/`)));
 }
 
@@ -222,6 +224,7 @@ export default function ShellChrome({ person, progress }: { person: Person; prog
         ...(person.isAdmin
           ? ([
               { href: "/admin/import", label: "Import-Create", icon: "upload" },
+              { href: "/admin/edit", label: "Edit", icon: "pencil" },
               { href: "/admin/people", label: "Manage people", icon: "userPlus" },
               { href: "/admin/lines", label: "Product lines", icon: "grid" },
             ] satisfies Item[])
