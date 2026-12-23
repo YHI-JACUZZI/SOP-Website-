@@ -74,7 +74,8 @@ export default async function SopPage({ params }: { params: Promise<{ id: string
           </div>
           <h1 className="font-display text-2xl font-bold">{sop.title}</h1>
         </div>
-        {profile?.role?.is_admin && (
+        {/* Policies are edited from the Edit tab only. */}
+        {profile?.role?.is_admin && sop.kind !== "policy" && (
           <Link href={`/sops/${sop.id}/edit`} className="flex h-11 items-center rounded-lg px-5 font-semibold text-accent ring-1 ring-accent">
             Edit
           </Link>
