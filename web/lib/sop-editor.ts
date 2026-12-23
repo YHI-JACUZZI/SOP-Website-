@@ -7,6 +7,9 @@ const STEP = 'div[data-custom-style="List Paragraph"]';
 // The title and the Department / ID / Revision lines at the top of the page.
 export const HEADER_BLOCKS = '[data-custom-style="Title"], .sopmeta';
 
+// Parts of the page that fill themselves in, so they can't be typed over.
+export const LOCKED_BLOCKS = `${HEADER_BLOCKS}, nav.toc`;
+
 const slug = (s: string) =>
   s.toLowerCase().replace(/^\s*\d+\.\s*/, "").replace(/&/g, " ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "section";
 
@@ -102,6 +105,65 @@ export function addPicture(doc: Document, src: string) {
   afterPictures(at).after(bq);
 }
 
+// The section headings the Table of Contents lists.
+function sectionHeadings(doc: Document): HTMLElement[] {
+  const toc = doc.getElementById("table-of-contents");
+  if (!toc) return [];
+  return Array.from(doc.querySelectorAll("h1")).filter((h) =>
+    !h.classList.contains("title") && !!(toc.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING));
+}
+
+const NUMBER = /^\s*\d+\.\s*/;
+
+// Number the section headings 1, 2, 3… in order.
+function renumberSections(doc: Document) {
+  let n = 0;
+  sectionHeadings(doc).forEach((h) => {
+    if (h.id === "approval-sign-off") return;
+    n++;
+    const walk = doc.createTreeWalker(h, NodeFilter.SHOW_TEXT);
+    let t = walk.nextNode();
+    while (t && !(t.nodeValue ?? "").trim()) t = walk.nextNode();
+    if (!t) return;
+    const v = `${n}. ${(t.nodeValue ?? "").replace(NUMBER, "")}`;
+    if (t.nodeValue !== v) t.nodeValue = v;
+  });
+}
+
+// Keep the Table of Contents in step with the headings while typing. Saving
+// rebuilds it the same way (modernizeSop), with links to each section.
+export function refreshContents(doc: Document) {
+  const nav = doc.querySelector("nav.toc");
+  if (!nav) return;
+  let n = 0;
+  const items = sectionHeadings(doc)
+    .map((h) => ({ id: h.id, text: (h.textContent ?? "").replace(NUMBER, "").replace(/\s+/g, " ").trim() }))
+    .filter((x) => x.text)
+    .map((x) => (x.id === "approval-sign-off" ? x.text : `${++n}. ${x.text}`));
+  const now = Array.from(nav.children).map((a) => a.textContent);
+  if (now.length === items.length && now.every((t, i) => t === items[i])) return;
+  nav.replaceChildren(...items.map((text) => {
+    const a = doc.createElement("a");
+    a.textContent = text;
+    return a;
+  }));
+}
+
+// Turn the line the cursor is in into a section heading, which lists it in
+// the Table of Contents. False when the cursor isn't on a line that can be one.
+export function addToContents(doc: Document): boolean {
+  const cur = currentBlock(doc);
+  const toc = doc.getElementById("table-of-contents");
+  if (!cur || !toc || !/^(P|H2|H3|H4|H5|H6)$/.test(cur.tagName) || !(cur.textContent ?? "").trim() || cur.querySelector("img")) return false;
+  if (!(toc.compareDocumentPosition(cur) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+  const h = doc.createElement("h1");
+  h.textContent = `0. ${(cur.textContent ?? "").replace(NUMBER, "").replace(/\s+/g, " ").trim()}`;
+  cur.replaceWith(h);
+  renumberSections(doc);
+  doc.getSelection()?.collapse(h, h.childNodes.length);
+  return true;
+}
+
 export function addSection(doc: Document) {
   const cur = currentBlock(doc);
   const rh = doc.getElementById("revision-history");
@@ -114,6 +176,7 @@ export function addSection(doc: Document) {
   if (ok) sectionEnd(h!).after(nh, np);
   else if (rh) rh.before(nh, np);
   else return;
+  renumberSections(doc);
   selectText(doc, nh);
 }
 
@@ -150,25 +213,31 @@ export function addTableRow(doc: Document): boolean {
 // and give new section headings an id (the Table of Contents links to it)
 // and a number (so the sections are numbered in order).
 export function tidyForSave(doc: Document) {
-  doc.querySelectorAll(HEADER_BLOCKS).forEach((el) => el.removeAttribute("contenteditable"));
+  doc.querySelectorAll(LOCKED_BLOCKS).forEach((el) => el.removeAttribute("contenteditable"));
   doc.querySelectorAll(STEP).forEach((d) => {
     if (!(d.textContent ?? "").replace(/^\s*\d+\.\s*/, "").trim() && !d.querySelector("img")) d.remove();
   });
   renumberSteps(doc);
   const used = new Set(Array.from(doc.querySelectorAll("[id]")).map((e) => e.id));
+  const seen = new Set<string>();
   let past = false;
   doc.querySelectorAll("h1").forEach((h) => {
     if (h.classList.contains("title")) return;
-    if (h.id === "table-of-contents") { past = true; return; }
+    if (h.id === "table-of-contents") past = true;
     if (!past) return;
     const txt = (h.textContent ?? "").trim();
     if (!txt) { h.remove(); return; }
+    // Only the id stays on a heading: the contents list looks for exactly that.
+    Array.from(h.attributes).forEach((a) => { if (a.name !== "id") h.removeAttribute(a.name); });
+    if (h.id === "table-of-contents") return;
+    if (seen.has(h.id)) h.id = ""; // a heading split in two keeps the same id on both
     if (!h.id) {
       let id = slug(txt);
       for (let k = 2; used.has(id); k++) id = `${slug(txt)}-${k}`;
       used.add(id);
       h.id = id;
     }
+    seen.add(h.id);
     if (h.id !== "approval-sign-off" && !/^\d+\.\s/.test(txt)) h.textContent = `0. ${txt}`;
   });
   doc.querySelectorAll("img").forEach((img) => {
