@@ -34,7 +34,7 @@ const DEFAULTS: Record<string, { icon: IconName; color: DeptColor }> = {
 // Company-wide SOPs (IDs with COM) belong to no department. The SOPs tab shows
 // them as one more tile, which can't be edited or hidden.
 export const COMPANY_WIDE: Department = {
-  id: 0, name: "Company-wide", icon: "people", color: "pc",
+  id: 0, name: "Company Wide", icon: "people", color: "pc",
   summary: "SOPs that apply across the whole company.", sort: 0, active: true,
 };
 export const inDepartment = (s: HubSop, d: Department) => (s.department_id ?? COMPANY_WIDE.id) === d.id;

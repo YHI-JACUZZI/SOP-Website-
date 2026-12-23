@@ -125,6 +125,25 @@ type Fields = {
   why: string; status: string; supersedes: string; desc: string; steps: Step[]; idLabel: string;
 };
 
+// The title, department, ID and revision at the top of the page.
+function fillHeader(d: Document, f: Fields) {
+  d.title = f.title;
+  const ht = d.querySelector("h1.title");
+  if (ht) ht.textContent = f.title;
+  const tt = d.querySelector('[data-custom-style="Title"]');
+  if (tt) tt.innerHTML = `<p>${esc(f.title)}</p>`;
+  const meta = d.querySelector(".sopmeta");
+  if (meta) meta.outerHTML = sopMetaHtml(f.dept || "[Department]", f.id, f.rev).replace("SOP ID:", f.idLabel);
+}
+
+// "Process owner / department" in Document control. The Roles table has a
+// "Process owner" row of its own, which this must not match.
+function processOwnerCell(d: Document): HTMLTableCellElement | null {
+  const tr = Array.from(d.querySelectorAll("tr")).find((r) => r.cells.length > 1 && /Process owner\s*\/\s*department/i.test(r.cells[0].textContent ?? ""));
+  return tr?.cells[1] ?? null;
+}
+const isBlank = (cell: Element) => /^(\[|$)/.test((cell.textContent ?? "").trim());
+
 // Put the Scribe content into the Yancey SOP layout: the SOP's current
 // version if it has one, otherwise the blank template. With content=false
 // only the header, details table and revision history are refreshed, so
@@ -154,17 +173,11 @@ function buildSop(base: string, f: Fields, content = true, newRevision = true): 
     return tr;
   };
 
-  d.title = f.title;
-  const ht = d.querySelector("h1.title");
-  if (ht) ht.textContent = f.title;
-  const tt = d.querySelector('[data-custom-style="Title"]');
-  if (tt) tt.innerHTML = `<p>${esc(f.title)}</p>`;
-  const meta = d.querySelector(".sopmeta");
-  if (meta) meta.outerHTML = sopMetaHtml(f.dept, f.id, f.rev).replace("SOP ID:", f.idLabel);
+  fillHeader(d, f);
   const owner = row(/Document owner/i);
   if (owner && /^\[/.test(owner.cells[1].textContent!.trim()) && f.by) owner.cells[1].textContent = f.by;
-  const po = row(/Process owner/i);
-  if (po && /^\[/.test(po.cells[1].textContent!.trim())) po.cells[1].textContent = f.dept;
+  const po = processOwnerCell(d);
+  if (po && isBlank(po) && f.dept) po.textContent = f.dept;
   if (newRevision) row(/Effective date/i, f.date);
   row(/Document status/i, f.status);
   if (newRevision) row(/Supersedes/i, f.supersedes);
@@ -212,6 +225,7 @@ const KINDS: Record<Kind, { name: string; idLabel: string; template: string; why
 
 // The department box: a department's id, COMPANY for company-wide, or "" until one is picked.
 const COMPANY = 0;
+const COMPANY_NAME = "Company Wide";
 type DeptChoice = number | "";
 
 export default function ImportForm({
@@ -256,7 +270,7 @@ export default function ImportForm({
   const existing = choices.find((s) => s.id === target) ?? null;
   const id = existing && !editing ? existing.id : newId.trim().toUpperCase();
   const renamed = !!editing && id !== editing.id;
-  const deptName = deptId === COMPANY ? "Company-wide" : departments.find((d) => d.id === deptId)?.name ?? "";
+  const deptName = deptId === COMPANY ? COMPANY_NAME : departments.find((d) => d.id === deptId)?.name ?? "";
   const prefixFor = (k: Kind, d: DeptChoice) =>
     d === "" && k !== "handbook" ? "" : idPrefix(k, departments.find((x) => x.id === d)?.name ?? null);
   // The next ID in order for this type and department. "" until a department is picked.
@@ -282,10 +296,32 @@ export default function ImportForm({
   const fields = useMemo<Fields>(() => ({
     id: id || "[ID]", title: title.trim() || parsed?.title || `[${K.name} Title]`, rev, date: today(), by, why,
     status: status === "published" ? "Published" : "Draft",
-    dept: [deptName, roleNames].filter(Boolean).join(" · "),
+    dept: [deptName, everyone ? "" : roleNames].filter(Boolean).join(" · "),
     supersedes: existing ? `${existing.id} Rev ${existing.revision}` : "N/A",
     desc: parsed?.desc ?? "", steps: parsed?.steps ?? [], idLabel: K.idLabel,
-  }), [parsed, id, title, rev, by, why, status, deptName, roleNames, existing, K]);
+  }), [parsed, id, title, rev, by, why, status, deptName, everyone, roleNames, existing, K]);
+
+  // Keep the open document in step with the boxes on the left. The process
+  // owner is only replaced if it's blank, was filled in from the boxes, or the
+  // document has just been made company-wide. An owner typed by hand stays.
+  const filledOwner = useRef(fields.dept);
+  function fillOpenDoc(justOpened: boolean) {
+    const d = frame.current?.contentDocument;
+    if (!doc || !d?.body) return;
+    fillHeader(d, fields);
+    const po = processOwnerCell(d);
+    if (po && fields.dept) {
+      const auto = (po.textContent ?? "").trim() === filledOwner.current;
+      const madeCompanyWide = !justOpened && deptId === COMPANY && !filledOwner.current.startsWith(COMPANY_NAME);
+      if (isBlank(po) || auto || madeCompanyWide) po.textContent = fields.dept;
+    }
+    if (fields.dept) filledOwner.current = fields.dept;
+  }
+  useEffect(() => {
+    fillOpenDoc(false);
+    // Only when a box that shows in the document changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fields.title, fields.id, fields.rev, fields.dept]);
 
   const okToDrop = () => !edited || window.confirm("Your typed changes in the editor will be lost. Carry on?");
 
@@ -333,11 +369,24 @@ export default function ImportForm({
     if (!editing && sops.some((s) => s.id === newId)) setNewId(nextFor(kind, deptId));
   }
 
+  // Company Wide and "Everyone in the company" go together: picking one sets the other.
   function changeDept(d: DeptChoice) {
+    if (d === COMPANY) setEveryone(true);
+    else if (deptId === COMPANY) setEveryone(false);
     setDeptId(d);
-    if (editing || existing) return;
-    setNewId(nextFor(kind, d));
-    setEveryone(d === COMPANY);
+    if (!editing && !existing) setNewId(nextFor(kind, d));
+  }
+
+  const deptBefore = useRef<DeptChoice>("");
+  function changeEveryone(on: boolean) {
+    if (on && deptId !== COMPANY) {
+      deptBefore.current = deptId;
+      changeDept(COMPANY);
+    } else if (!on && deptId === COMPANY && deptBefore.current !== "") {
+      changeDept(deptBefore.current); // ticked by mistake: put the department back
+    } else {
+      setEveryone(on);
+    }
   }
 
   // A blank template (or the chosen document's current version) in the editor.
@@ -366,6 +415,7 @@ export default function ImportForm({
     // Policies and handbook sections are usually for the whole company.
     const d = k === "sop" ? "" : COMPANY;
     setDeptId(d);
+    deptBefore.current = "";
     setNewId(nextFor(k, d));
     setEveryone(d === COMPANY);
     resetDoc();
@@ -596,7 +646,7 @@ export default function ImportForm({
             <label htmlFor="dept" className={label}>Department</label>
             <select id="dept" className={input} value={deptId} onChange={(e) => changeDept(e.target.value ? Number(e.target.value) : "")}>
               {deptId === "" && <option value="">Choose…</option>}
-              <option value={COMPANY}>Company-wide</option>
+              <option value={COMPANY}>{COMPANY_NAME}</option>
               {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </div>
@@ -633,9 +683,12 @@ export default function ImportForm({
         <fieldset className="flex flex-col gap-1">
           <legend className={label}>Who is it for?</legend>
           <label className="flex items-center gap-2 pt-1 text-sm font-semibold">
-            <input type="checkbox" checked={everyone} onChange={(e) => setEveryone(e.target.checked)} />
+            <input type="checkbox" checked={everyone} onChange={(e) => changeEveryone(e.target.checked)} />
             Everyone in the company
           </label>
+          {everyone && deptId === COMPANY && (
+            <p className="text-xs text-muted">Department and process owner are set to {COMPANY_NAME}.</p>
+          )}
           {!everyone && (
             <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-1 text-sm">
               {roles.filter((r) => r.department_id !== null).map((r) => (
@@ -714,7 +767,8 @@ export default function ImportForm({
             frame={frame}
             shrink={shrink}
             onEdited={() => setEdited(true)}
-            note={`Click anywhere in the document to type. The title, ID, department and revision come from the boxes on the left when you save.${edited ? " (edited)" : ""}`}
+            onReady={() => fillOpenDoc(true)}
+            note={`Click anywhere in the document to type. The title, ID, department and revision come from the boxes on the left.${edited ? " (edited)" : ""}`}
           />
         ) : (
           <div className="flex h-full min-h-[70vh] flex-col items-center justify-center gap-3 p-8 text-center text-muted">

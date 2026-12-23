@@ -18,11 +18,12 @@ const STYLES: [string, string][] = [
 ];
 
 export default function SopEditor({
-  html, frame, onEdited, shrink, note,
+  html, frame, onEdited, onReady, shrink, note,
 }: {
   html: string;
   frame: RefObject<HTMLIFrameElement | null>;
   onEdited: () => void;
+  onReady: () => void; // the document has loaded and can be filled in
   shrink: (src: string) => Promise<string>;
   note: string;
 }) {
@@ -45,6 +46,7 @@ export default function SopEditor({
     d.designMode = "on";
     d.execCommand("defaultParagraphSeparator", false, "p");
     d.addEventListener("input", onEdited);
+    onReady();
     // Links in the Table of Contents shouldn't navigate while editing.
     d.addEventListener("click", (e) => {
       if ((e.target as Element).closest?.("a")) e.preventDefault();
