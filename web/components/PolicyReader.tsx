@@ -58,6 +58,11 @@ export default function PolicyReader({ rows, openId, isAdmin }: { rows: PolicyRo
             <Link href="/policies" className="text-sm font-medium text-accent lg:hidden">← All policies</Link>
             <h3 className="font-display text-xl font-bold">{doc.title}</h3>
           </div>
+          {isAdmin && (
+            <Link href={`/sops/${doc.id}/edit`} className="flex h-10 items-center rounded-lg px-4 text-sm font-semibold text-accent ring-1 ring-accent">
+              Edit
+            </Link>
+          )}
           {signedAt && open.status?.status !== "refresh" ? (
             <Link href={`/sops/${doc.id}#sign-off`} className="rounded-lg px-3 py-2 text-sm font-semibold" style={{ background: STATUS_STYLE.done.bg, color: STATUS_STYLE.done.fg }}>
               ✓ Signed {shortDate(signedAt)}
