@@ -133,7 +133,12 @@ function fillHeader(d: Document, f: Fields) {
   const tt = d.querySelector('[data-custom-style="Title"]');
   if (tt) tt.innerHTML = `<p>${esc(f.title)}</p>`;
   const meta = d.querySelector(".sopmeta");
-  if (meta) meta.outerHTML = sopMetaHtml(f.dept || "[Department]", f.id, f.rev).replace("SOP ID:", f.idLabel);
+  if (meta) {
+    // Only the text inside changes, so anything set on the block itself stays.
+    const t = d.createElement("template");
+    t.innerHTML = sopMetaHtml(f.dept || "[Department]", f.id, f.rev).replace("SOP ID:", f.idLabel);
+    meta.replaceChildren(...Array.from(t.content.firstElementChild!.childNodes));
+  }
 }
 
 // "Process owner / department" in Document control. The Roles table has a
