@@ -1,14 +1,15 @@
 "use client";
 
 import { useRef, useState, type RefObject } from "react";
-import { addPicture, addSection, addStep, addTable, addTableRow, addToContents, HEADER_BLOCKS, LOCKED_BLOCKS, refreshContents } from "@/lib/sop-editor";
+import { addPicture, addSection, addStep, addTable, addTableRow, addToContents, contentsLineTyped, HEADER_BLOCKS, LOCKED_BLOCKS, refreshContents, removeFromContents, setUpContents } from "@/lib/sop-editor";
 
 // A Word-style editor for an SOP or policy page. The page shows in an iframe
 // exactly as readers will see it, and the admin types straight into it.
 // Scripts never run in it (the sandbox has no allow-scripts); same-origin
 // only lets this page read the edited document back when saving.
 
-const CONTENTS_HINT = "The Table of Contents lists your section headings. To add an item, click a line in the document and press + Contents item, or press + Section for a new one.";
+const CONTENTS_HINT = "The Table of Contents lists your section headings. Click a line to change its wording, or press × to take it off. To add an item, click a line in the document and press + Contents item, or press + Section for a new one.";
+const CONTENTS_LINE_HINT = "This changes the wording in the Table of Contents only. The section heading stays as it is, and the link still works. Clear the line to go back to the heading's wording.";
 
 type Btn = { label: string; title: string; run: (doc: Document) => void; className?: string };
 
@@ -32,6 +33,8 @@ export default function SopEditor({
 }) {
   const pick = useRef<HTMLInputElement>(null);
   const [hint, setHint] = useState("");
+  const [putBack, setPutBack] = useState<{ run: () => void } | null>(null);
+  const say = (text: string, undo?: () => void) => { setHint(text); setPutBack(undo ? { run: undo } : null); };
 
   const doc = () => frame.current?.contentDocument ?? null;
   const act = (fn: (d: Document) => void) => {
@@ -49,13 +52,41 @@ export default function SopEditor({
     if (!d) return;
     d.designMode = "on";
     d.execCommand("defaultParagraphSeparator", false, "p");
-    d.addEventListener("input", () => { refreshContents(d); onEdited(); });
+    setUpContents(d);
+    const contentsLine = (e: Event) => (e.target as Element).closest?.<HTMLInputElement>("nav.toc input") ?? null;
+    d.addEventListener("input", (e) => {
+      const line = contentsLine(e);
+      if (line) contentsLineTyped(d, line);
+      refreshContents(d);
+      onEdited();
+    });
     // The title, department, ID and revision come from the form when saving,
     // so typing over them here would be lost. A click goes to the form instead.
     d.querySelectorAll(LOCKED_BLOCKS).forEach((el) => el.setAttribute("contenteditable", "false"));
     d.querySelectorAll(HEADER_BLOCKS).forEach((el) => el.addEventListener("click", onHeader));
-    // The Table of Contents fills itself in from the section headings.
-    d.querySelector("nav.toc")?.addEventListener("click", () => setHint(CONTENTS_HINT));
+    // The Table of Contents fills itself in from the section headings. Each
+    // line's wording can be changed there, or the line taken off.
+    d.addEventListener("focusin", (e) => { if (contentsLine(e)) say(CONTENTS_LINE_HINT); });
+    d.addEventListener("focusout", (e) => { if (contentsLine(e)) setTimeout(() => refreshContents(d)); });
+    d.addEventListener("keydown", (e) => {
+      const line = contentsLine(e);
+      if (line && (e.key === "Enter" || e.key === "Escape")) { e.preventDefault(); line.blur(); }
+    });
+    // Pressing × mustn't end typing first, or the list could shift under the click.
+    d.addEventListener("mousedown", (e) => { if ((e.target as Element).closest?.("nav.toc button")) e.preventDefault(); });
+    d.addEventListener("click", (e) => {
+      const x = (e.target as Element).closest?.("nav.toc button");
+      if (!x) return;
+      const gone = removeFromContents(d, x.closest("a")!);
+      if (!gone) return;
+      onEdited();
+      say(
+        gone.stillHeading
+          ? `"${gone.name}" is off the Table of Contents. The section itself is still in the document.`
+          : `"${gone.name}" is off the Table of Contents. Its text is still in the document, as a normal line.`,
+        () => { gone.undo(); onEdited(); say(""); },
+      );
+    });
     // Links in the Table of Contents shouldn't navigate while editing.
     d.addEventListener("click", (e) => {
       if ((e.target as Element).closest?.("a")) e.preventDefault();
@@ -94,12 +125,12 @@ export default function SopEditor({
       { label: "+ Section", title: "Add a new numbered section (it's added to the Table of Contents)", run: addSection },
       {
         label: "+ Contents item", title: "Make the line you're in a section heading and list it in the Table of Contents",
-        run: (d) => { if (!addToContents(d)) setHint(CONTENTS_HINT); },
+        run: (d) => { if (!addToContents(d)) say(CONTENTS_HINT); },
       },
       { label: "+ Table", title: "Add a table", run: addTable },
       {
         label: "+ Row", title: "Add a row under the table row you're in",
-        run: (d) => { if (!addTableRow(d)) setHint("Click inside a table first, then + Row."); },
+        run: (d) => { if (!addTableRow(d)) say("Click inside a table first, then + Row."); },
       },
     ],
   ];
@@ -125,7 +156,7 @@ export default function SopEditor({
                 title={b.title}
                 aria-label={b.title}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => { setHint(""); act(b.run); }}
+                onClick={() => { say(""); act(b.run); }}
                 className={`h-8 min-w-8 border-l border-line px-2 text-sm first:border-l-0 hover:bg-accent/10 ${b.className ?? ""}`}
               >
                 {b.label}
@@ -154,6 +185,9 @@ export default function SopEditor({
       </div>
       <p className="border-b border-line bg-caution-bg px-4 py-2 text-sm text-caution">
         {hint || note}
+        {putBack && (
+          <button type="button" onClick={putBack.run} className="ml-2 font-semibold underline">Put it back</button>
+        )}
       </p>
       <iframe ref={frame} title="SOP editor" srcDoc={html} sandbox="allow-same-origin"
         onLoad={onLoad} className="min-h-[75vh] w-full flex-1 bg-white" />
