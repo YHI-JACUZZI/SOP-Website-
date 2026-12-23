@@ -1,12 +1,14 @@
 "use client";
 
 import { useRef, useState, type RefObject } from "react";
-import { addPicture, addSection, addStep, addTable, addTableRow, HEADER_BLOCKS } from "@/lib/sop-editor";
+import { addPicture, addSection, addStep, addTable, addTableRow, addToContents, HEADER_BLOCKS, LOCKED_BLOCKS, refreshContents } from "@/lib/sop-editor";
 
 // A Word-style editor for an SOP or policy page. The page shows in an iframe
 // exactly as readers will see it, and the admin types straight into it.
 // Scripts never run in it (the sandbox has no allow-scripts); same-origin
 // only lets this page read the edited document back when saving.
+
+const CONTENTS_HINT = "The Table of Contents lists your section headings. To add an item, click a line in the document and press + Contents item, or press + Section for a new one.";
 
 type Btn = { label: string; title: string; run: (doc: Document) => void; className?: string };
 
@@ -18,12 +20,13 @@ const STYLES: [string, string][] = [
 ];
 
 export default function SopEditor({
-  html, frame, onEdited, onHeader, shrink, note,
+  html, frame, onEdited, onHeader, onPreview, shrink, note,
 }: {
   html: string;
   frame: RefObject<HTMLIFrameElement | null>;
   onEdited: () => void;
   onHeader: () => void; // someone clicked the title or ID lines, which are set by the form
+  onPreview: () => void;
   shrink: (src: string) => Promise<string>;
   note: string;
 }) {
@@ -36,6 +39,7 @@ export default function SopEditor({
     if (!d) return;
     frame.current?.contentWindow?.focus();
     fn(d);
+    refreshContents(d);
     onEdited();
   };
   const cmd = (name: string, value?: string) => act((d) => d.execCommand(name, false, value));
@@ -45,13 +49,13 @@ export default function SopEditor({
     if (!d) return;
     d.designMode = "on";
     d.execCommand("defaultParagraphSeparator", false, "p");
-    d.addEventListener("input", onEdited);
+    d.addEventListener("input", () => { refreshContents(d); onEdited(); });
     // The title, department, ID and revision come from the form when saving,
     // so typing over them here would be lost. A click goes to the form instead.
-    d.querySelectorAll(HEADER_BLOCKS).forEach((el) => {
-      el.setAttribute("contenteditable", "false");
-      el.addEventListener("click", onHeader);
-    });
+    d.querySelectorAll(LOCKED_BLOCKS).forEach((el) => el.setAttribute("contenteditable", "false"));
+    d.querySelectorAll(HEADER_BLOCKS).forEach((el) => el.addEventListener("click", onHeader));
+    // The Table of Contents fills itself in from the section headings.
+    d.querySelector("nav.toc")?.addEventListener("click", () => setHint(CONTENTS_HINT));
     // Links in the Table of Contents shouldn't navigate while editing.
     d.addEventListener("click", (e) => {
       if ((e.target as Element).closest?.("a")) e.preventDefault();
@@ -87,7 +91,11 @@ export default function SopEditor({
     ],
     [
       { label: "+ Step", title: "Add a numbered step after the one you're in (steps renumber themselves)", run: addStep },
-      { label: "+ Section", title: "Add a new numbered section (it's added to the Table of Contents when you save)", run: addSection },
+      { label: "+ Section", title: "Add a new numbered section (it's added to the Table of Contents)", run: addSection },
+      {
+        label: "+ Contents item", title: "Make the line you're in a section heading and list it in the Table of Contents",
+        run: (d) => { if (!addToContents(d)) setHint(CONTENTS_HINT); },
+      },
       { label: "+ Table", title: "Add a table", run: addTable },
       {
         label: "+ Row", title: "Add a row under the table row you're in",
@@ -133,6 +141,14 @@ export default function SopEditor({
           className="h-8 rounded-md border border-line px-2 text-sm hover:bg-accent/10"
         >
           + Picture
+        </button>
+        <button
+          type="button"
+          title="See the document the way your team will, with your unsaved changes"
+          onClick={onPreview}
+          className="ml-auto h-8 rounded-md px-3 text-sm font-semibold text-accent ring-1 ring-accent hover:bg-accent/10"
+        >
+          Preview
         </button>
         <input ref={pick} type="file" accept="image/*" hidden onChange={(e) => onPicture(e.target.files?.[0])} />
       </div>

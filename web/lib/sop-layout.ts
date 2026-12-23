@@ -95,7 +95,8 @@ export function modernizeSop(html: string): string {
       .join("\n");
     const nav = `\n<nav class="toc">\n${links}\n</nav>\n`;
     const body = rest
-      .replace(/^\s*<nav class="toc">[\s\S]*?<\/nav>\s*/, "")
+      // The editor can leave a style on the old list, or a second list behind it.
+      .replace(/^(?:\s*<nav class="toc"[^>]*>[\s\S]*?<\/nav>)+\s*/, "")
       .replace(/^\s*<p><em>Before publishing[\s\S]*?<\/em><\/p>\s*/, "");
     s = s.slice(0, start) + nav + body;
   }
