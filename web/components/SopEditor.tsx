@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type RefObject } from "react";
-import { addPicture, addSection, addStep, addTable, addTableRow } from "@/lib/sop-editor";
+import { addPicture, addSection, addStep, addTable, addTableRow, HEADER_BLOCKS } from "@/lib/sop-editor";
 
 // A Word-style editor for an SOP or policy page. The page shows in an iframe
 // exactly as readers will see it, and the admin types straight into it.
@@ -18,11 +18,12 @@ const STYLES: [string, string][] = [
 ];
 
 export default function SopEditor({
-  html, frame, onEdited, shrink, note,
+  html, frame, onEdited, onHeader, shrink, note,
 }: {
   html: string;
   frame: RefObject<HTMLIFrameElement | null>;
   onEdited: () => void;
+  onHeader: () => void; // someone clicked the title or ID lines, which are set by the form
   shrink: (src: string) => Promise<string>;
   note: string;
 }) {
@@ -45,6 +46,12 @@ export default function SopEditor({
     d.designMode = "on";
     d.execCommand("defaultParagraphSeparator", false, "p");
     d.addEventListener("input", onEdited);
+    // The title, department, ID and revision come from the form when saving,
+    // so typing over them here would be lost. A click goes to the form instead.
+    d.querySelectorAll(HEADER_BLOCKS).forEach((el) => {
+      el.setAttribute("contenteditable", "false");
+      el.addEventListener("click", onHeader);
+    });
     // Links in the Table of Contents shouldn't navigate while editing.
     d.addEventListener("click", (e) => {
       if ((e.target as Element).closest?.("a")) e.preventDefault();
