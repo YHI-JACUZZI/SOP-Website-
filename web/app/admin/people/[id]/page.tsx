@@ -4,6 +4,7 @@ import AppShell from "@/components/AppShell";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getMyProfile, PROFILE_FIELDS, type Profile } from "@/lib/profile";
+import PreviewButton from "@/components/PreviewButton";
 import { SignInLinkButton } from "@/components/LinkForms";
 import { PersonEditForm, RemovePersonButton } from "@/components/PersonEdit";
 import { type Assignment } from "@/lib/tracking";
@@ -86,6 +87,9 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
           <h2 className="font-display text-lg font-bold">What they can see</h2>
           <p className="text-sm">{access}</p>
           <p className="text-xs text-muted">This comes from their role. Change the role above to change it.</p>
+          {p.active && !p.role?.is_admin && (
+            <div><PreviewButton as={`person:${p.id}`} name={nameOf(p)}>See the site as {nameOf(p)}</PreviewButton></div>
+          )}
         </section>
 
         <section className={card}>
