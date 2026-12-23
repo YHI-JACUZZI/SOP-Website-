@@ -160,7 +160,9 @@ function buildSop(base: string, f: Fields, content = true, newRevision = true): 
   const tt = d.querySelector('[data-custom-style="Title"]');
   if (tt) tt.innerHTML = `<p>${esc(f.title)}</p>`;
   const meta = d.querySelector(".sopmeta");
-  if (meta) meta.outerHTML = sopMetaHtml(f.dept, f.id, f.rev).replace("SOP ID:", f.idLabel);
+  const metaHtml = sopMetaHtml(f.dept, f.id, f.rev).replace("SOP ID:", f.idLabel);
+  if (meta) meta.outerHTML = metaHtml;
+  else tt?.insertAdjacentHTML("afterend", metaHtml); // put back if it was deleted in the editor
   const owner = row(/Document owner/i);
   if (owner && /^\[/.test(owner.cells[1].textContent!.trim()) && f.by) owner.cells[1].textContent = f.by;
   const po = row(/Process owner/i);
@@ -661,7 +663,8 @@ export default function ImportForm({
             frame={frame}
             shrink={shrink}
             onEdited={() => setEdited(true)}
-            note={`Click anywhere in the document to type. The title, ID, department and revision come from the boxes on the left when you save.${edited ? " (edited)" : ""}`}
+            onHeader={() => document.getElementById("title")?.focus()}
+            note={`Click anywhere in the document to type. Change the title, ID and department in the boxes on the left. They go onto the page when you save.${edited ? " (edited)" : ""}`}
           />
         ) : (
           <div className="flex h-full min-h-[70vh] flex-col items-center justify-center gap-3 p-8 text-center text-muted">
